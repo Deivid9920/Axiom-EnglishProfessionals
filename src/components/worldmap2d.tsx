@@ -966,8 +966,8 @@ export function WorldMap2D({
         <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 z-20">
           <div
             className={`rounded-2xl border-2 px-5 py-2 text-center shadow-[0_4px_0_#2D2A26] min-w-[260px] ${hovered.card?.unlocked || hovered.mod.index === 1
-                ? 'border-[#2D2A26] bg-[#FAF3E7]/96 text-[#2D2A26]'
-                : 'border-[#4A4A4A] bg-[#EAEAEA]/96 text-[#333] grayscale'
+              ? 'border-[#2D2A26] bg-[#FAF3E7]/96 text-[#2D2A26]'
+              : 'border-[#4A4A4A] bg-[#EAEAEA]/96 text-[#333] grayscale'
               }`}
           >
             <p className="text-[10px] font-black uppercase tracking-[0.15em] text-[#E76F51]">
