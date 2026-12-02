@@ -63,3 +63,22 @@ playwright-report/
 coverage/
 # Archivos temporales de Office/Word
 ~$*
+
+# Archivos auxiliares de SQLite (WAL, SHM, journals)
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Archivos temporales y backups locales
+*.bak
+*.tmp
+*.temp
+*.backup
+*.orig
+
+# Directorio temporal del entorno local
+%TEMP%/
+
+# Reportes y bitácoras locales de auditoría (no parte del baseline)
+FINAL_REPORT*.md
+worklog.md
