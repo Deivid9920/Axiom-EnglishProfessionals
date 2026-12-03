@@ -12,7 +12,7 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   workers: 1,
   outputDir: path.join(testDatabase.root, 'test-results'),
-  reporter: [['html', { outputFolder: path.join(testDatabase.root, 'playwright-report'), open: 'never' }]],
+  reporter: [['html', { outputFolder: path.join(process.cwd(), 'playwright-report'), open: 'never' }]],
   use: {
     baseURL: 'http://localhost:3000',
     trace: 'on-first-retry',
@@ -30,6 +30,7 @@ export default defineConfig({
     env: {
       DATABASE_URL: testDatabase.databaseUrl,
       JWT_SECRET: 'test-jwt-secret-for-vitest-only-32chars',
+      CRON_SECRET: process.env.CRON_SECRET ?? '',
       HF_TOKEN: '',
       QDRANT_URL: '',
     },

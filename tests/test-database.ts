@@ -1,10 +1,15 @@
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -26,6 +31,10 @@ function databaseUrlFor(databasePath: string) {
 
 function markerContents(scope: TestDatabaseScope, databasePath: string) {
   return JSON.stringify({ scope, databasePath })
+}
+
+function sameFileIdentity(openedFile: Stats, pathFile: Stats) {
+  return openedFile.dev === pathFile.dev && openedFile.ino === pathFile.ino
 }
 
 export function getOrCreateIsolatedTestDatabase(scope: TestDatabaseScope): IsolatedTestDatabase {
@@ -85,13 +94,34 @@ export function getIsolatedTestDatabase(scope: TestDatabaseScope): IsolatedTestD
   }
 
   const markerPath = path.join(root, MARKER_FILE)
-  const markerStat = lstatSync(markerPath)
+  const markerStatBeforeOpen = lstatSync(markerPath)
   if (
-    !markerStat.isFile() ||
-    markerStat.isSymbolicLink() ||
-    readFileSync(markerPath, 'utf8') !== markerContents(scope, databasePath)
+    !markerStatBeforeOpen.isFile() ||
+    markerStatBeforeOpen.isSymbolicLink()
   ) {
     throw new Error(`The isolated ${scope} test database ownership marker is invalid`)
+  }
+
+  let markerFd: number | undefined
+  try {
+    markerFd = openSync(
+      markerPath,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    )
+    const markerDescriptorStat = fstatSync(markerFd)
+    const markerStatAfterOpen = lstatSync(markerPath)
+    if (
+      !markerDescriptorStat.isFile() ||
+      !markerStatAfterOpen.isFile() ||
+      markerStatAfterOpen.isSymbolicLink() ||
+      !sameFileIdentity(markerDescriptorStat, markerStatBeforeOpen) ||
+      !sameFileIdentity(markerDescriptorStat, markerStatAfterOpen) ||
+      readFileSync(markerFd, 'utf8') !== markerContents(scope, databasePath)
+    ) {
+      throw new Error(`The isolated ${scope} test database ownership marker is invalid`)
+    }
+  } finally {
+    if (markerFd !== undefined) closeSync(markerFd)
   }
 
   return { root, databasePath, databaseUrl: expectedUrl }

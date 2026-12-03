@@ -252,10 +252,10 @@ test('R29: aviso de vencimiento y renovación automática en Planes', async ({ p
 })
 
 test('R30: cobro automático de la renovación + avisos por correo (ciclo de facturación)', async ({ request }) => {
-  // — Secreto del cron: el runner no carga .env, se lee del archivo del proyecto
-  const envFile = fs.readFileSync('.env', 'utf8')
-  const cronSecret = envFile.match(/CRON_SECRET=(\S+)/)?.[1] ?? ''
-  expect(cronSecret).not.toBe('')
+  const cronSecret = process.env.CRON_SECRET
+  if (!cronSecret) {
+    throw new Error('R30 requires CRON_SECRET to be set in the test environment')
+  }
 
   // — Usuario dedicado con suscripción mensual Pro VENCIDA hace 1 día y autoRenew
   //   activo: el ciclo debe cobrarla, extenderla 30 días y dejar recibo por correo.
