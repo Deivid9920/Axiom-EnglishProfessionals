@@ -94,14 +94,6 @@ export function getIsolatedTestDatabase(scope: TestDatabaseScope): IsolatedTestD
   }
 
   const markerPath = path.join(root, MARKER_FILE)
-  const markerStatBeforeOpen = lstatSync(markerPath)
-  if (
-    !markerStatBeforeOpen.isFile() ||
-    markerStatBeforeOpen.isSymbolicLink()
-  ) {
-    throw new Error(`The isolated ${scope} test database ownership marker is invalid`)
-  }
-
   let markerFd: number | undefined
   try {
     markerFd = openSync(
@@ -114,7 +106,6 @@ export function getIsolatedTestDatabase(scope: TestDatabaseScope): IsolatedTestD
       !markerDescriptorStat.isFile() ||
       !markerStatAfterOpen.isFile() ||
       markerStatAfterOpen.isSymbolicLink() ||
-      !sameFileIdentity(markerDescriptorStat, markerStatBeforeOpen) ||
       !sameFileIdentity(markerDescriptorStat, markerStatAfterOpen) ||
       readFileSync(markerFd, 'utf8') !== markerContents(scope, databasePath)
     ) {
