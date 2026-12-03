@@ -3,10 +3,15 @@ import { Lexend } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner"; // R24: sonner — todo el código de la app llama toast() de sonner; el Toaster de Radix dejaba cada notificación en no-op silencioso
 
+// Lexend es una variable font: pedir 6 pesos sueltos generaba 18 descargas de
+// woff2 en paralelo desde el proceso del servidor, con fallos intermitentes al
+// autohospedar la fuente (caía en el fallback local). Con 'variable' Next pide
+// el rango real de la fuente (100..900) y baja a 3 ficheros, cubriendo todos los
+// pesos que la app usa (300-800).
 const lexend = Lexend({
   variable: "--font-lexend",
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
+  weight: "variable",
   display: "swap",
 });
 

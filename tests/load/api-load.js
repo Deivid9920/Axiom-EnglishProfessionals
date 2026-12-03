@@ -66,7 +66,7 @@ export function setup() {
   return { cookies }
 }
 
-export default function (data) {
+function loadScenario(data) {
   const cookieStr = Object.entries(data.cookies || {})
     .map(([name, c]) => `${name}=${c.value}`)
     .join('; ')
@@ -123,6 +123,8 @@ export default function (data) {
 
   sleep(1)
 }
+
+export default loadScenario
 
 export function handleSummary(data) {
   return {

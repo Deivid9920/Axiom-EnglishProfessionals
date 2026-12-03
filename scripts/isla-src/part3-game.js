@@ -128,7 +128,7 @@ addEventListener('keydown', e=>{
   keys[e.code]=true;
   if(e.code==='KeyN' && !e.repeat) toggleNight();
   if(e.code==='KeyC' && !e.repeat) toggleCam();
-  if(e.code==='KeyE'){ e.preventDefault(); modalOpen? closeModal() : tryOpenNode(); }
+  if(e.code==='KeyE'){ e.preventDefault(); if(modalOpen) closeModal(); else tryOpenNode(); }
   if(e.code==='Escape' && modalOpen) closeModal();
 });
 addEventListener('keyup', e=>{ keys[e.code]=false; });

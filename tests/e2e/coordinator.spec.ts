@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { PrismaClient } from '@prisma/client'
+import { prismaE2E } from './e2e-database'
+import { getIsolatedTestDatabase } from '../test-database'
 
 // R25 — E2E del panel de coordinación: grupos, membresías y progreso de sólo lectura.
 // Un solo login (rate limiter: 5 intentos / 15 min por IP).
@@ -10,14 +11,8 @@ import { PrismaClient } from '@prisma/client'
 
 const DEMO_EMAIL = 'admin@axiom.mx'
 const DEMO_PASSWORD = 'axiom12345'
-const AUTH_DIR = 'tests/e2e/.auth'
-const AUTH_FILE = `${AUTH_DIR}/coordinator-state.json`
-
-// BD de desarrollo explícita: el runner de Playwright no carga .env del proyecto
-// y la shell puede traer un DATABASE_URL exportado que apunta a otra BD.
-const prismaE2E = new PrismaClient({
-  datasources: { db: { url: `file:${path.resolve('db', 'custom.db')}` } },
-})
+const AUTH_DIR = path.join(getIsolatedTestDatabase('e2e').root, 'auth')
+const AUTH_FILE = path.join(AUTH_DIR, 'coordinator-state.json')
 
 async function skipOnboarding(page: Page) {
   await page.addInitScript(() => {
@@ -34,8 +29,23 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await page.goto('/', { timeout: 60000 })
   await page.fill('input[type="email"]', DEMO_EMAIL)
   await page.fill('input[type="password"]', DEMO_PASSWORD)
+  const loginResponsePromise = page.waitForResponse(response =>
+    response.url().includes('/api/auth') && response.request().method() === 'POST'
+  )
   await page.click('button[type="submit"]')
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  const loginResponse = await loginResponsePromise
+  expect(loginResponse.status()).toBe(200)
+  expect(await loginResponse.json()).toMatchObject({
+    ok: true,
+    user: { email: DEMO_EMAIL },
+  })
+  const cookies = await ctx.cookies()
+  expect(cookies.map(cookie => cookie.name)).toEqual(
+    expect.arrayContaining(['ax_access', 'ax_refresh'])
+  )
+  expect(cookies.find(cookie => cookie.name === 'ax_access')).toMatchObject({ httpOnly: true })
+  expect(cookies.find(cookie => cookie.name === 'ax_refresh')).toMatchObject({ httpOnly: true })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   await ctx.storageState({ path: AUTH_FILE })
   await ctx.close()
 })
@@ -45,7 +55,7 @@ test.use({ storageState: AUTH_FILE })
 test('el coordinador ve la sección Coordinación y el grupo demo con progreso', async ({ page }) => {
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 
   // Sección Coordinación en el sidebar (visible sólo con el rol; el label puede
   // estar oculto si el sidebar está colapsado — se aserta el botón «Grupos»)
@@ -72,17 +82,18 @@ test('el coordinador ve la sección Coordinación y el grupo demo con progreso',
 test('crear grupo, agregar y remover miembro, eliminar grupo', async ({ page }) => {
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   await page.locator('button:has-text("Grupos")').first().click()
   await expect(page.locator('h2:has-text("Coordinación")')).toBeVisible({ timeout: 20000 })
 
   // Crear grupo
+  const groupName = `Grupo E2E R25 ${Date.now().toString(36)}`
   await page.locator('button:has-text("Crear grupo")').first().click()
-  await page.locator('input[placeholder*="Nombre del grupo"]').fill('Grupo E2E R25')
+  await page.locator('input[placeholder*="Nombre del grupo"]').fill(groupName)
   await page.locator('button:has-text("Crear grupo")').last().click()
-  await expect(page.locator('.axiom-card:has-text("Grupo E2E R25")')).toBeVisible({ timeout: 10000 })
+  await expect(page.locator('.axiom-card', { hasText: groupName })).toBeVisible({ timeout: 10000 })
 
-  const card = page.locator('.axiom-card', { hasText: 'Grupo E2E R25' })
+  const card = page.locator('.axiom-card', { hasText: groupName })
 
   // Agregar miembro por correo (alumno3 del seed)
   await card.locator('button:has-text("Agregar miembro")').click()
@@ -99,13 +110,13 @@ test('crear grupo, agregar y remover miembro, eliminar grupo', async ({ page }) 
   // Eliminar el grupo con confirmación
   await card.locator('button[aria-label="Eliminar grupo"]').click()
   await card.locator('button:has-text("Eliminar")').click()
-  await expect(page.locator('.axiom-card:has-text("Grupo E2E R25")')).toHaveCount(0, { timeout: 10000 })
+  await expect(page.locator('.axiom-card', { hasText: groupName })).toHaveCount(0, { timeout: 10000 })
 })
 
 test('R26: institución, métricas del grupo e importación masiva', async ({ page }) => {
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   await page.locator('button:has-text("Grupos")').first().click()
   await expect(page.locator('h2:has-text("Coordinación")')).toBeVisible({ timeout: 20000 })
 
@@ -160,7 +171,7 @@ test('R28: verificación pública del código de institución y panel de documen
   //   o estado vacío en BD limpia — ambas son correctas)
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   await page.locator('button:has-text("Panel")').first().click()
   await expect(page.locator('h2:has-text("Panel de administración")')).toBeVisible({ timeout: 20000 })
   await expect(page.locator('h3:has-text("Documentos emitidos")')).toBeVisible({ timeout: 20000 })
@@ -204,7 +215,7 @@ test('R29: aviso de vencimiento y renovación automática en Planes', async ({ p
   try {
     await skipOnboarding(page)
     await page.goto('/', { timeout: 60000 })
-    await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
     await page.locator('button:has-text("Planes")').first().click()
 
     // — Franja de vencimiento (warning, con autoRenew activa → mensaje de renovación automática)
@@ -241,10 +252,10 @@ test('R29: aviso de vencimiento y renovación automática en Planes', async ({ p
 })
 
 test('R30: cobro automático de la renovación + avisos por correo (ciclo de facturación)', async ({ request }) => {
-  // — Secreto del cron: el runner no carga .env, se lee del archivo del proyecto
-  const envFile = fs.readFileSync('.env', 'utf8')
-  const cronSecret = envFile.match(/CRON_SECRET=(\S+)/)?.[1] ?? ''
-  expect(cronSecret).not.toBe('')
+  const cronSecret = process.env.CRON_SECRET
+  if (!cronSecret) {
+    throw new Error('R30 requires CRON_SECRET to be set in the test environment')
+  }
 
   // — Usuario dedicado con suscripción mensual Pro VENCIDA hace 1 día y autoRenew
   //   activo: el ciclo debe cobrarla, extenderla 30 días y dejar recibo por correo.
@@ -368,7 +379,7 @@ test('R31: panel de correos enviados, métricas de facturación, dunning y alta 
   try {
     await skipOnboarding(page)
     await page.goto('/', { timeout: 60000 })
-    await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 
     // — API de correos (sesión admin): devuelve el correo preparado
     const emailsApi = await page.evaluate(async () => {
@@ -446,7 +457,7 @@ test('R32: ciclo manual desde el panel, cola de reintentos de correos y exportac
   try {
     await skipOnboarding(page)
     await page.goto('/', { timeout: 60000 })
-    await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 
     // — Panel: botón R32-a ejecuta el ciclo y muestra el resumen con contadores
     await page.locator('button:has-text("Panel")').first().click()
@@ -538,7 +549,7 @@ test('R33: cola de reintentos en el panel, reintento manual de un correo y conci
   try {
     await skipOnboarding(page)
     await page.goto('/', { timeout: 60000 })
-    await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 
     // — R33-a: la cola de reintentos aparece como fila aparte en Correos enviados
     await page.locator('button:has-text("Panel")').first().click()
@@ -618,7 +629,7 @@ test('R34: auto-refresco de la cola, auditoría reciente del panel y API de audi
   try {
     await skipOnboarding(page)
     await page.goto('/', { timeout: 60000 })
-    await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 
     await page.locator('button:has-text("Panel")').first().click()
     await expect(page.locator('h3:has-text("Correos enviados")')).toBeVisible({ timeout: 20000 })
@@ -685,7 +696,7 @@ test('R35: auto-refresco de la conciliación, exportación CSV de la auditoría 
   try {
     await skipOnboarding(page)
     await page.goto('/', { timeout: 60000 })
-    await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 
     await page.locator('button:has-text("Panel")').first().click()
     await expect(page.locator('h3:has-text("Auditoría reciente")')).toBeVisible({ timeout: 20000 })

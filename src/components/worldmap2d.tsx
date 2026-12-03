@@ -899,7 +899,6 @@ export function WorldMap2D({
         appInstance = null
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardsSig, currentCard?.code])
 
   return (

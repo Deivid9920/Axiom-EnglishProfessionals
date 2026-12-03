@@ -1,5 +1,8 @@
 import { defineConfig } from 'vitest/config'
 import path from 'path'
+import { getOrCreateIsolatedTestDatabase } from './tests/test-database'
+
+getOrCreateIsolatedTestDatabase('unit')
 
 export default defineConfig({
   test: {
@@ -7,6 +10,7 @@ export default defineConfig({
     globals: true,
     include: ['tests/unit/**/*.test.ts'],
     setupFiles: ['./tests/setup.ts'],
+    globalSetup: ['./tests/vitest-global-setup.ts'],
     // Los archivos comparten una sola BD SQLite con un beforeEach que limpia
     // tablas; en paralelo un archivo puede borrar filas que otro está usando.
     fileParallelism: false,

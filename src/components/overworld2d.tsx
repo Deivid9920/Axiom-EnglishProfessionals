@@ -323,11 +323,7 @@ export function Overworld2D({
     completed: boolean
   } | null>(null)
   const [previewModule, setPreviewModule] = useState<CourseModule | null>(null)
-  const [focusedIslandIdx, setFocusedIslandIdx] = useState<number>(moduleInfo.index)
-
-  useEffect(() => {
-    setFocusedIslandIdx(moduleInfo.index)
-  }, [moduleInfo.index])
+  const [focusedIslandIdx, setFocusedIslandIdx] = useState(moduleInfo.index)
 
   const theme = getIslandTheme2D(moduleInfo.index)
   const nodesSignature = nodes.map(n => `${n.id}:${n.state}`).join('|')
@@ -1129,7 +1125,6 @@ export function Overworld2D({
         appInstance = null
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moduleInfo.code, phase, nodesSignature, statusSignature, isCurrentCompleted])
 
   const nextModule = COURSE_MODULES.find(m => m.index === moduleInfo.index + 1) ?? null

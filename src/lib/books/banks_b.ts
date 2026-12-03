@@ -1,5 +1,5 @@
 // Bancos de ejercicios originales — módulos 4 a 7 (A1+ transición, A2.1, A2.2, A2+).
-// Alcance didáctico según «Modulos ingles Axiom.pdf»; contenido original de Axiom.
+// Alcance didáctico según «docs/curriculo/Modulos ingles Axiom.pdf»; contenido original de Axiom.
 import type { BankDef } from './types'
 
 export const BANKS_B: BankDef[] = [

@@ -1,5 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
+import path from 'node:path'
+import { getIslandTheme2D, ISLAND_ASSETS } from '@/lib/world/overworld2d-themes'
+import { prismaE2E } from './e2e-database'
+import { getIsolatedTestDatabase } from '../test-database'
 
 // E2E de Axiom (inglés): autenticación, camino de módulos CEFR, perfil y RBAC.
 // Sin dependencias de servicios externos (LLM/TTS): sólo interfaz y sesión.
@@ -8,8 +12,8 @@ import fs from 'node:fs'
 
 const DEMO_EMAIL = 'admin@axiom.mx'
 const DEMO_PASSWORD = 'axiom12345'
-const AUTH_DIR = 'tests/e2e/.auth'
-const AUTH_FILE = `${AUTH_DIR}/demo-state.json`
+const AUTH_DIR = path.join(getIsolatedTestDatabase('e2e').root, 'auth')
+const AUTH_FILE = path.join(AUTH_DIR, 'demo-state.json')
 
 // El tour de onboarding aparece en la primera sesión; se marca como visto
 // para que las pruebas evalúen el flujo principal de forma determinista.
@@ -24,9 +28,24 @@ async function login(page: Page, email: string, password: string) {
   await page.goto('/', { timeout: 60000 })
   await page.fill('input[type="email"]', email)
   await page.fill('input[type="password"]', password)
+  const loginResponsePromise = page.waitForResponse(response =>
+    response.url().includes('/api/auth') && response.request().method() === 'POST'
+  )
   await page.click('button[type="submit"]')
-  // El saludo de la maqueta muestra el nombre de usuario gigante (.axiom-hello)
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  const loginResponse = await loginResponsePromise
+  expect(loginResponse.status()).toBe(200)
+  expect(await loginResponse.json()).toMatchObject({
+    ok: true,
+    user: { email },
+  })
+  const cookies = await page.context().cookies()
+  expect(cookies.map(cookie => cookie.name)).toEqual(
+    expect.arrayContaining(['ax_access', 'ax_refresh'])
+  )
+  expect(cookies.find(cookie => cookie.name === 'ax_access')).toMatchObject({ httpOnly: true })
+  expect(cookies.find(cookie => cookie.name === 'ax_refresh')).toMatchObject({ httpOnly: true })
+  // El dashboard autenticado se identifica por el encabezado del globo (WorldMap2D)
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 }
 
 test.beforeAll(async ({ browser }, testInfo) => {
@@ -49,7 +68,7 @@ test.use({ storageState: AUTH_FILE })
 test('la sesión demo conservada entra al panel con permisos de administración', async ({ page }) => {
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   await expect(page.locator('.sidebar-link', { hasText: 'Panel' })).toBeVisible()
 })
 
@@ -66,7 +85,7 @@ test.describe('registro con sesión limpia', () => {
     // La política exige mayúscula, minúscula, número y carácter especial
     await page.fill('input[type="password"]', 'Axiom!Test42')
     await page.click('button[type="submit"]')
-    await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
     // Una cuenta recién creada no administra
     await expect(page.locator('.sidebar-link', { hasText: 'Panel' })).toHaveCount(0)
   })
@@ -75,7 +94,7 @@ test.describe('registro con sesión limpia', () => {
 test('el barside no muestra las habilidades: sólo módulos vía Inicio', async ({ page }) => {
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   // Las entradas de habilidades desaparecieron del barside (viven en los nodos)
   await expect(page.locator('.sidebar-link', { hasText: 'Conversación' })).toHaveCount(0)
   await expect(page.locator('.sidebar-link', { hasText: 'Lectura' })).toHaveCount(0)
@@ -86,7 +105,7 @@ test('el barside no muestra las habilidades: sólo módulos vía Inicio', async 
   await expect(page.locator('.sidebar-link', { hasText: 'Avance' })).toBeVisible()
 })
 
-test('la tarjeta del Módulo 1 abre su menú de temas y el camino', async ({ page }) => {
+test('el botón de Isla I abre el camino del módulo', async ({ page }) => {
   await skipOnboarding(page)
   // Registro de respuestas del plan para depurar fallos intermitentes
   page.on('response', res => {
@@ -95,18 +114,17 @@ test('la tarjeta del Módulo 1 abre su menú de temas y el camino', async ({ pag
     }
   })
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
-  // R36: la tarjeta abre el camino del módulo con un clic (sin menú de temas)
-  const card = page.locator('.axiom-card', { hasText: 'Módulo 1 ·' }).first()
-  await expect(card).toBeVisible({ timeout: 20000 })
-  await card.click()
-  await expect(page.getByText(/Nivel A1/).first()).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
+  const islandButton = page.getByRole('button', { name: 'Ir a Isla I (A1.1)' })
+  await expect(islandButton).toBeVisible({ timeout: 20000 })
+  await islandButton.click()
+  await expect(page.locator('.path-scene canvas')).toBeVisible({ timeout: 30000 })
 })
 
 test('navegación a Avance y al Perfil', async ({ page }) => {
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   await page.locator('.sidebar-link', { hasText: 'Avance' }).click()
   await expect(page.getByText('Tus Métricas').first()).toBeVisible({ timeout: 30000 })
   // El bloque del usuario conectado (sidebar expandida) redirige al perfil
@@ -118,7 +136,7 @@ test('navegación a Avance y al Perfil', async ({ page }) => {
 test('el botón de modo día/noche alterna el tema', async ({ page }) => {
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
   const toggle = page.locator('.theme-toggle-axiom')
   await expect(toggle).toBeVisible()
   const before = await page.evaluate(() => document.documentElement.classList.contains('dark'))
@@ -161,25 +179,107 @@ async function answerOneExercise(page: Page) {
   await next.click({ timeout: 5000 })
 }
 
+async function prepareImmersiveFixture() {
+  const demoUser = await prismaE2E.user.findUnique({ where: { email: DEMO_EMAIL } })
+  if (!demoUser) throw new Error('Falta el usuario demo en db/test.db')
+
+  const topics = await prismaE2E.curriculumTopic.findMany({
+    where: { module: 'm1', order: { not: 99 } },
+    orderBy: { order: 'asc' },
+    select: { id: true },
+  })
+  const progress = await prismaE2E.userTopicProgress.findMany({
+    where: { userId: demoUser.id, topicId: { in: topics.map(topic => topic.id) } },
+    select: { topicId: true, status: true },
+  })
+  const completedTopics = new Set(
+    progress.filter(topic => topic.status === 'completed').map(topic => topic.topicId)
+  )
+  const currentTopic = topics.find(topic => !completedTopics.has(topic.id))
+  if (!currentTopic) throw new Error('Falta un nodo actual del módulo 1 en db/test.db')
+
+  await prismaE2E.$transaction([
+    prismaE2E.practiceSession.deleteMany({
+      where: { userId: demoUser.id, topicId: currentTopic.id, sessionNumber: { gt: 1 } },
+    }),
+    prismaE2E.userTopicProgress.upsert({
+      where: { userId_topicId: { userId: demoUser.id, topicId: currentTopic.id } },
+      create: {
+        userId: demoUser.id,
+        topicId: currentTopic.id,
+        status: 'in_progress',
+        progress: 0.32,
+        sessionsCount: 1,
+      },
+      update: { status: 'in_progress', progress: 0.32, sessionsCount: 1 },
+    }),
+    prismaE2E.reviewItem.updateMany({
+      where: {
+        userId: demoUser.id,
+        itemKey: { in: ['m1-g1:v0', 'm1-g1:v1', 'm1-g1:v2'] },
+      },
+      data: { dueAt: new Date(Date.now() - 60 * 60 * 1000) },
+    }),
+  ])
+}
+
 test('una sesión inmersiva completa registra el gating del nodo', async ({ page }) => {
   // Flujo largo (5 etapas + compilaciones de dev): timeout propio holgado
   test.setTimeout(180000)
+  await prepareImmersiveFixture()
   await skipOnboarding(page)
   await page.goto('/', { timeout: 60000 })
-  await expect(page.locator('.axiom-hello')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
 
   // El demo viene colocado: el overlay de colocación no debe aparecer
   await expect(page.locator('.placement-overlay')).toHaveCount(0)
 
-  // Tarjeta del Módulo 1 → camino (R36: clic directo, sin menú de temas)
-  const card = page.locator('.axiom-card', { hasText: 'Módulo 1' }).first()
-  await expect(card).toBeVisible({ timeout: 20000 })
-  await card.click()
-  await expect(page.locator('.axiom-node.current').first()).toBeVisible({ timeout: 30000 })
+  // El botón real del globo lleva a Isla I; el HUD no participa en la selección.
+  const islandButton = page.getByRole('button', { name: 'Ir a Isla I (A1.1)' })
+  await expect(islandButton).toBeVisible({ timeout: 20000 })
+  await islandButton.click()
+  await expect(page.locator('.path-scene canvas')).toBeVisible({ timeout: 30000 })
 
-  // El nodo en curso muestra la sesión que toca (el demo trae 1 de 3 hecha)
-  await expect(page.locator('.node-sub', { hasText: 'Sesión 2 de 3' })).toBeVisible({ timeout: 10000 })
-  await page.locator('.axiom-node.current').first().click()
+  // El HUD sólo informa el nodo actual; la selección real ocurre en el canvas PixiJS.
+  await expect(page.locator('.d3d-plaque .node-sub')).toHaveText('Sesión 2 de 3', { timeout: 10000 })
+  const canvas = page.locator('.path-scene canvas')
+  await expect(canvas).toBeVisible()
+  const bounds = await canvas.boundingBox()
+  if (!bounds) throw new Error('No se pudo medir el canvas PixiJS del camino')
+
+  const curriculumResponse = await page.request.get('/api/curriculum?module=m1')
+  expect(curriculumResponse.ok()).toBeTruthy()
+  const curriculum = await curriculumResponse.json() as {
+    topics: { order: number; status: string }[]
+  }
+  const lessons = curriculum.topics
+    .filter(topic => topic.order !== 99)
+    .sort((a, b) => a.order - b.order)
+  if (lessons.length < 2) throw new Error('El módulo no tiene suficientes nodos para calcular la ruta')
+  const currentNodeIndex = lessons.findIndex(topic => topic.status !== 'completed')
+  if (currentNodeIndex < 0) throw new Error('El módulo no tiene un nodo actual seleccionable')
+
+  const island = ISLAND_ASSETS['island-1']
+  const waypointPosition = (currentNodeIndex / (lessons.length - 1)) * (island.roadWaypoints.length - 1)
+  const waypointStart = Math.floor(waypointPosition)
+  const waypointEnd = Math.min(island.roadWaypoints.length - 1, waypointStart + 1)
+  const waypointProgress = waypointPosition - waypointStart
+  const [startX, startY] = island.roadWaypoints[waypointStart]
+  const [endX, endY] = island.roadWaypoints[waypointEnd]
+  const normalizedX = startX + (endX - startX) * waypointProgress
+  const normalizedY = startY + (endY - startY) * waypointProgress
+  const nodeX = getIslandTheme2D(1).flipX ? 1 - normalizedX : normalizedX
+  const fitScale = Math.min(
+    bounds.width / (island.width * 1.24),
+    bounds.height / (island.height * 1.18)
+  )
+  const scale = Math.max(0.45, Math.min(1.05, fitScale))
+  await canvas.click({
+    position: {
+      x: bounds.width * 0.42 + (nodeX - 0.5) * island.width * scale,
+      y: bounds.height * 0.5 + (normalizedY - 0.5) * island.height * scale,
+    },
+  })
 
   // Etapa 1 — warm-up SRS (3 ítems vencidos del seed)
   const showAnswer = page.getByRole('button', { name: 'Mostrar respuesta' })

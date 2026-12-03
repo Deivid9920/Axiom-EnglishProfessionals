@@ -109,7 +109,7 @@ Todos se ejecutan con "bun run <comando>" desde la raíz del proyecto:
    start            Sirve la compilación de producción (puerto 3000)
    lint             Análisis estático con ESLint
    typecheck        Comprobación de tipos con TypeScript
-   test:unit        Suite unitaria (72 pruebas con Vitest)
+   test:unit        Suite unitaria con Vitest
    test:unit:watch  Suite unitaria en modo vigilante
    test:e2e         Pruebas extremo a extremo (Playwright)
    test:load        Pruebas de carga (k6)
@@ -127,13 +127,13 @@ VARIABLES DE ENTORNO
 --------------------
 Todas las variables están documentadas en .env.example. Las principales:
 
-   DATABASE_URL                  Requerida. Ruta de SQLite relativa al
-                                 directorio prisma/; admite PostgreSQL
+   DATABASE_URL                  Requerida. URL SQLite; otro proveedor
+                                 requiere migración y cambio de esquema
    JWT_SECRET                    Producción. Firma de sesiones (mínimo
                                  32 caracteres); el servicio de chat usa
                                  el mismo valor
-   OPENROUTER_API_KEY            Recomendada. Inferencia real; sin ella
-                                 las funciones generativas responden 503
+   OPENROUTER_API_KEY            Opcional. Usa OpenRouter; sin ella se
+                                 utiliza el proxy de desarrollo z-ai-web-dev-sdk
    DEFAULT_MODEL                 Opcional. Modelo principal de OpenRouter
                                  (DeepSeek V4 por defecto)
    FALLBACK_MODEL                Opcional. Modelo de respaldo de OpenRouter
@@ -152,6 +152,9 @@ Todas las variables están documentadas en .env.example. Las principales:
                                  WebSocket y el servicio de voz
    TTS_SERVICE_URL               Opcional. URL del servicio de voz local
    OTEL_EXPORTER_OTLP_ENDPOINT   Opcional. Exportación de trazas OTLP
+   RESEND_API_KEY                Opcional. Habilita el envío de correo
+   EMAIL_FROM                    Opcional. Remitente; usa el valor de
+                                 desarrollo si se deja vacío
 
 Importante: el archivo .env no se incluye en el repositorio ni en el
 paquete; créalo siempre a partir de .env.example.

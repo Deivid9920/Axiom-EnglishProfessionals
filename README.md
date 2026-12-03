@@ -161,10 +161,11 @@ Variables de entorno (archivo `.env`, ver `.env.example`):
 |---|---|---|
 | `DATABASE_URL` | Sí | Ruta SQLite relativa al directorio `prisma/` (`file:../db/custom.db`) |
 | `JWT_SECRET` | En producción | Mínimo 32 caracteres; lo comparte el mini-servicio de chat |
-| `OPENROUTER_API_KEY` | No | Modelo de lenguaje vía OpenRouter; hay respuestas de respaldo sin clave |
+| `OPENROUTER_API_KEY` | No | Usa OpenRouter cuando se configura; sin ella se usa el proxy de desarrollo `z-ai-web-dev-sdk` |
 | `DEFAULT_MODEL` / `FALLBACK_MODEL` | No | Modelos principal y de respaldo de OpenRouter |
 | `QDRANT_URL` / `QDRANT_API_KEY` | No | Clúster Qdrant para RAG; sin él se usa colección en memoria |
 | `TTS_SERVICE_URL` | No | URL del servicio de voz (http://localhost:3004) |
+| `RESEND_API_KEY` / `EMAIL_FROM` | No | Envío opcional de correo; sin clave, los mensajes se registran en `EmailLog` |
 
 Producción: `bun run build` y `bun run start` (puerto 3000). Usuario de demostración creado por la semilla: `admin@axiom.mx` con contraseña `axiom12345` (rol ADMIN).
 
@@ -173,9 +174,19 @@ Producción: `bun run build` y `bun run start` (puerto 3000). Usuario de demostr
 | Comando | Alcance |
 |---|---|
 | `bun run typecheck` | TypeScript sin emitir (0 errores esperados) |
-| `bun run test:unit` | 72 pruebas unitarias con Vitest |
-| `bun run test:e2e` | Playwright (requiere build previo) |
+| `bun run test:unit` | Suite unitaria con Vitest |
+| `bun run test:e2e` | Playwright (inicia el servidor de desarrollo automáticamente) |
 | `bun run test:load` | k6 contra la API |
 | `bun run lint` | ESLint |
 
-La integración continua (`.github/workflows/ci.yml`) ejecuta typecheck, pruebas unitarias, build y verificación de artefactos prohibidos en cada pull request.
+La integración continua (`.github/workflows/ci.yml`) ejecuta lint, pruebas unitarias y E2E, auditorías de dependencias y secretos, CodeQL y la verificación de artefactos prohibidos; también comprueba la sintaxis del script de carga en pushes.
+
+## Documentación
+
+- [Guía de ejecución](docs/operacion/Ejecucion.txt) y [conexiones externas](docs/operacion/CONEXIONES.md).
+- [Diseño técnico](docs/TDD.md), [auditoría de seguridad](docs/SECURITY-AUDIT.md) y [auditoría de calidad](docs/QUALITY-AUDIT.md).
+- [Currículo de inglés](<docs/curriculo/Modulos ingles Axiom.pdf>) y [documentación técnica v7 (archivo histórico)](docs/tecnicos/Axiom_Documentacion_v7.pdf).
+- [Bitácora de modificaciones histórica](docs/historico/Axiom_Bitacora_v7.pdf) y [registro de cambios](<docs/historico/Cambios y Actualizaciones.docx>).
+- [Reporte curricular y de base de datos histórico](<docs/reportes/Reporte_Cambios_Base_de_Datos_Axiom_Ingles.docx>).
+- [Portafolio de referencia Náhuatl](<docs/referencias/nahuatl/Portafolio Náhuatl ITZacatepec.pdf>).
+- Informes históricos: [baseline 00](docs/audits/FINAL_REPORT.md) y [validación 00.1](docs/audits/FINAL_REPORT_00.1.md).

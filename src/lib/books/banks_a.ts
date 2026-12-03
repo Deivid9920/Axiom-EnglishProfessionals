@@ -1,5 +1,5 @@
 // Bancos de ejercicios originales — módulos 1 a 3 (A1.1, A1.2, A1+).
-// Alcance didáctico según «Modulos ingles Axiom.pdf»; contenido redactado
+// Alcance didáctico según «docs/curriculo/Modulos ingles Axiom.pdf»; contenido redactado
 // de forma original por Axiom (ver política en el PDF técnico).
 import type { BankDef } from './types'
 

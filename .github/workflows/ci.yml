@@ -52,6 +52,8 @@ jobs:
       - run: bun run db:push
       - run: bun run scripts/seed.ts
       - run: bunx playwright install --with-deps chromium
+      - name: Generate temporary CRON_SECRET
+        run: echo "CRON_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - run: bunx playwright test
       - uses: actions/upload-artifact@v4
         if: always()
