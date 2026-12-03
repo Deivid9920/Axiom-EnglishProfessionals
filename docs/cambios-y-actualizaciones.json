@@ -50,7 +50,7 @@
         "Se creó src/components/overworld2d.tsx con escena Phaser 3: edificios caricatura por habilidad (Gramática, Vocabulario, Writing, Speaking, Listening, Repaso y Castillo Jefe para Evaluación Final), personaje Axi caminable con WASD/Flechas o clic, cámara con seguimiento/zoom/arrastre y animaciones tipo 1930s.",
         "Se añadió una península en escala de grises conectada por un puente bloqueado al final de cada isla que muestra el siguiente módulo de inglés y abre un modal monocromático de vista previa con su temario completo y requisitos de desbloqueo.",
         "Se integró Overworld2D como vista predeterminada en PathScene dentro de src/app/page.tsx, manteniendo un botón para alternar entre 2D Cuphead y 3D.",
-        "Se creó el sistema automático de reporte Word (Cambios y Actualizaciones.docx) respaldado por docs/cambios-y-actualizaciones.json y scripts/update-changelog-docx.mjs."
+        "Se creó el sistema automático de reporte Word (docs/historico/Cambios y Actualizaciones.docx) respaldado por docs/cambios-y-actualizaciones.json y scripts/update-changelog-docx.mjs."
       ],
       "files": [
         "package.json",
@@ -59,7 +59,7 @@
         "src/app/page.tsx",
         "docs/cambios-y-actualizaciones.json",
         "scripts/update-changelog-docx.mjs",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Reemplazado por PixiJS v8 en CHG-004"
     },
@@ -84,7 +84,7 @@
         "src/components/overworld2d.tsx",
         "src/app/page.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · servidor activo)"
     },
@@ -104,7 +104,7 @@
         "src/components/overworld2d.tsx",
         "src/proxy.ts",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado visualmente en navegador (Playwright)"
     },
@@ -126,7 +126,7 @@
         "src/lib/world/overworld2d-themes.ts",
         "src/components/overworld2d.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · verificado visualmente)"
     },
@@ -148,7 +148,7 @@
         "src/app/globals.css",
         "src/components/overworld2d.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · verificado visualmente)"
     },
@@ -171,7 +171,7 @@
         "src/components/overworld2d.tsx",
         "src/app/page.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · verificado visualmente)"
     },
@@ -193,7 +193,7 @@
         "src/components/worldmap2d.tsx",
         "src/app/page.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · verificado visualmente)"
     },
@@ -213,7 +213,7 @@
         "src/components/lemur-vine-transition.tsx",
         "src/components/overworld2d.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · verificado visualmente)"
     },
@@ -230,7 +230,7 @@
       "files": [
         "src/components/worldmap2d.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · verificado visualmente)"
     },
@@ -249,7 +249,7 @@
         "src/components/worldmap2d.tsx",
         "src/app/page.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado (typecheck 0 errores · verificado visualmente)"
     },
@@ -266,7 +266,7 @@
       "files": [
         "src/components/worldmap2d.tsx",
         "docs/cambios-y-actualizaciones.json",
-        "Cambios y Actualizaciones.docx"
+        "docs/historico/Cambios y Actualizaciones.docx"
       ],
       "status": "Verificado y publicado en rama"
     }

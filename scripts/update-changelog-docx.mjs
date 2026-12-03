@@ -17,7 +17,7 @@ import {
 
 const ROOT = process.cwd()
 const DATA_PATH = path.join(ROOT, 'docs', 'cambios-y-actualizaciones.json')
-const OUT_PATH = path.join(ROOT, 'Cambios y Actualizaciones.docx')
+const OUT_PATH = path.join(ROOT, 'docs', 'historico', 'Cambios y Actualizaciones.docx')
 
 const COLORS = {
   ink: '2D2A26',

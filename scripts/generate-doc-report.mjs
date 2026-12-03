@@ -82,7 +82,7 @@ async function generateReport() {
                 size: 22,
               }),
               new TextRun({
-                text: 'Modulos ingles Axiom.pdf',
+                text: 'docs/curriculo/Modulos ingles Axiom.pdf',
                 bold: true,
                 size: 22,
               }),
@@ -478,7 +478,7 @@ async function generateReport() {
   })
 
   const buffer = await Packer.toBuffer(doc)
-  const outputPath = path.resolve('Reporte_Cambios_Base_de_Datos_Axiom_Ingles.docx')
+  const outputPath = path.resolve('docs/reportes/Reporte_Cambios_Base_de_Datos_Axiom_Ingles.docx')
   fs.writeFileSync(outputPath, buffer)
   console.log(`Documento Word generado exitosamente en: ${outputPath}`)
 }

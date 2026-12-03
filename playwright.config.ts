@@ -1,12 +1,18 @@
 import { defineConfig, devices } from '@playwright/test'
+import path from 'node:path'
+import { getOrCreateIsolatedTestDatabase } from './tests/test-database'
+
+const testDatabase = getOrCreateIsolatedTestDatabase('e2e')
 
 export default defineConfig({
   testDir: './tests/e2e',
+  globalSetup: './tests/e2e/global-setup.ts',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
-  reporter: 'html',
+  workers: 1,
+  outputDir: path.join(testDatabase.root, 'test-results'),
+  reporter: [['html', { outputFolder: path.join(testDatabase.root, 'playwright-report'), open: 'never' }]],
   use: {
     baseURL: 'http://localhost:3000',
     trace: 'on-first-retry',
@@ -19,12 +25,16 @@ export default defineConfig({
     },
   ],
   webServer: {
-    // env -u DATABASE_URL: la shell puede traer un DATABASE_URL exportado que
-    // anularía el .env y montaría una BD fantasma (los workers del CI no lo
-    // definen, así que la negación es inofensiva allí).
-    command: 'env -u DATABASE_URL bun run dev',
+    // Pin the same absolute test DB URL for Next.js and the Playwright workers.
+    command: 'bun run dev',
+    env: {
+      DATABASE_URL: testDatabase.databaseUrl,
+      JWT_SECRET: 'test-jwt-secret-for-vitest-only-32chars',
+      HF_TOKEN: '',
+      QDRANT_URL: '',
+    },
     url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 60 * 1000,
   },
 })

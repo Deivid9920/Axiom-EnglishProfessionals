@@ -1,6 +1,6 @@
 # AXIOM — Guía de Conexiones Externas
 
-**Estado:** El proyecto está preparado para conectarse a servicios externos. Las interfaces, adaptadores y schemas ya existen; solo hay que crear las cuentas y rellenar las variables de entorno.
+**Estado:** Esta guía combina integraciones ya disponibles con propuestas de trabajo futuro. No asumas que una propuesta está implementada ni ejecutes sus pasos de instalación o migración sin comprobar el código actual. `prisma/schema.prisma`, `.env.example` y las implementaciones de `src/lib/` son la referencia vigente.
 
 **Archivo de referencia:** `.env.example` (cópialo a `.env` y rellénalo con tus claves).
 
@@ -15,16 +15,19 @@ Sin ninguna clave externa, el proyecto arranca y funciona con:
 - **Object Storage:** Local (`storage/documents/`)
 - **Cache:** En memoria
 - **TTS:** Fallback a Web Speech API del navegador
-- **Billing:** Modo sandbox simulado (no cobra real)
+- **Billing:** Integración Mercado Pago; el flujo de desarrollo simulado está sujeto a `ENABLE_DEV_BILLING`
+- **Email:** Registro local auditable en `EmailLog`; el envío externo requiere `RESEND_API_KEY`
 - **Observabilidad:** Logger JSON estructurado + tabla `SystemEvent`
 
 **Credenciales demo:** `admin@axiom.mx` / `axiom12345`
 
-## Conexiones para activar (en orden de prioridad)
+## Integraciones y propuestas
 
 ### 1. Base de datos PostgreSQL (Supabase) — Crítica
 
-**Por qué:** SQLite no soporta escrituras concurrentes ni réplicas. Necesario para más de 1 usuario concurrente.
+**Cuándo evaluarlo:** si los requisitos de concurrencia, disponibilidad o escalado superan el despliegue actual.
+
+**Importante:** cambiar `provider` no convierte ni migra los datos SQLite. Requiere un plan probado de esquema, exportación/importación, validación y recuperación; no ejecutes `db push`, migraciones ni seeds contra una base persistente como parte de un cambio de proveedor.
 
 **Cómo:**
 1. Crear cuenta en https://supabase.com (free tier)
@@ -45,9 +48,9 @@ Sin ninguna clave externa, el proyecto arranca y funciona con:
 
 **Esfuerzo estimado:** 0.5 días
 
-### 2. LLM real (OpenRouter + DeepSeek V4) — Crítica
+### 2. LLM mediante OpenRouter — disponible opcionalmente
 
-**Por qué:** El proxy `z-ai-web-dev-sdk` es para desarrollo. Producción necesita OpenRouter con clave real.
+**Estado:** `src/lib/llm/index.ts` ya usa OpenRouter cuando existe `OPENROUTER_API_KEY`; sin ella usa `z-ai-web-dev-sdk` como proxy de desarrollo. Configura OpenRouter para las llamadas reales del entorno objetivo.
 
 **Cómo:**
 1. Crear cuenta en https://openrouter.ai
@@ -59,14 +62,9 @@ Sin ninguna clave externa, el proyecto arranca y funciona con:
    DEFAULT_MODEL="deepseek/deepseek-chat-v4-flash"
    FALLBACK_MODEL="openai/gpt-5.4-mini"
    ```
-5. Modificar `src/lib/llm/index.ts`:
-   - Reemplazar `ZAI.create()` con `fetch` a `https://openrouter.ai/api/v1/chat/completions`
-   - Headers: `Authorization: Bearer ${OPENROUTER_API_KEY}`
-   - La interfaz ya es compatible (chatCompletion, streamChat, embed)
+No es necesario reemplazar el proveedor ni modificar el código para activar esta ruta.
 
-**Esfuerzo estimado:** 0.5 días
-
-### 3. Vector Store (Qdrant Cloud) — Crítica
+### 3. Vector Store (Qdrant Cloud) — disponible opcionalmente
 
 **Por qué:** El almacenamiento en memoria se pierde al reiniciar. Qdrant persiste los embeddings.
 
@@ -79,12 +77,7 @@ Sin ninguna clave externa, el proyecto arranca y funciona con:
    QDRANT_URL="https://xxxx.cloud.qdrant.io:6333"
    QDRANT_API_KEY="xxxx"
    ```
-5. En `src/lib/rag/vector-store.ts`:
-   - Instalar: `bun add @qdrant/js-client`
-   - Reemplazar `InMemoryVectorStore` con `QdrantClient`
-   - La interfaz ya es compatible (upsert, search, delete)
-
-**Esfuerzo estimado:** 1 día
+La implementación selecciona Qdrant al configurar `QDRANT_URL`; si no se configura, usa el almacén en memoria. Comprueba el cliente y la configuración vigentes antes de cambiar dependencias.
 
 ### 4. Mercado Pago producción — Crítica
 
@@ -96,12 +89,11 @@ Sin ninguna clave externa, el proyecto arranca y funciona con:
 3. Configurar webhook URL: `https://tu-dominio.com/api/billing/webhook`
 4. En `.env`:
    ```env
-   MP_ACCESS_TOKEN="APP_USR-..."
-   MP_PUBLIC_KEY="APP_USR-..."
+   MERCADO_PAGO_ACCESS_TOKEN="APP_USR-..."
    MP_WEBHOOK_SECRET="..."
-   ENABLE_DEV_BILLING="false"
    ```
-5. Probar el flujo con tarjeta de prueba:
+5. Configurar `PUBLIC_URL` y el secreto de webhook del entorno; no reutilizar credenciales de desarrollo. `ENABLE_DEV_BILLING` solo activa el flujo simulado en desarrollo.
+6. Probar el flujo con tarjeta de prueba:
    - Visa: 4509 9535 6623 3704
    - Mastercard: 5031 4332 1540 4016
 
@@ -231,7 +223,7 @@ Sin ninguna clave externa, el proyecto arranca y funciona con:
 
 **Esfuerzo estimado:** 2 días
 
-### 11. Email (Resend) — Alta
+### 11. Email (Resend) — disponible opcionalmente
 
 **Por qué:** Bienvenida, recibos de pago, recordatorios.
 
@@ -244,12 +236,7 @@ Sin ninguna clave externa, el proyecto arranca y funciona con:
    RESEND_API_KEY="re_..."
    EMAIL_FROM="Axiom <noreply@axiom.mx>"
    ```
-5. Crear `src/lib/email/index.ts` con funciones:
-   - `sendWelcomeEmail(user)`
-   - `sendPaymentReceipt(user, payment)`
-   - `sendLearningReminder(user)`
-
-**Esfuerzo estimado:** 2 días
+El servicio actual está en `src/lib/notifications/email.ts`: configura `RESEND_API_KEY` y, si hace falta, `EMAIL_FROM`. Sin clave, registra el mensaje en `EmailLog`; no crees otro servicio paralelo.
 
 ### 12. Langfuse (observabilidad LLM) — Media
 
@@ -307,37 +294,15 @@ Modificar `documents/route.ts` para usar estas librerías.
 
 **Esfuerzo estimado:** 0.5 días
 
-### 15. Streaming LLM real (SSE) — Alta
+### 15. Streaming LLM (SSE) — parcialmente implementado
 
-**Por qué:** El streaming actual es simulado (divide el response completo). SSE real mejora la experiencia en conversación.
+**Estado:** La rama OpenRouter de `src/lib/llm/index.ts` usa SSE; el proxy `z-ai-web-dev-sdk` entrega streaming simulado. No trates la propuesta siguiente como una tarea pendiente sin verificar el proveedor y el comportamiento actuales.
 
-**Cómo:** en `src/lib/llm/index.ts`, modificar `streamChat()`:
-```typescript
-const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-  method: 'POST',
-  headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ model, messages, stream: true }),
-})
+No requiere implementación adicional para OpenRouter; cualquier mejora del proxy de desarrollo debe verificarse por separado.
 
-const reader = response.body!.getReader()
-const decoder = new TextDecoder()
-while (true) {
-  const { done, value } = await reader.read()
-  if (done) break
-  const chunk = decoder.decode(value)
-  // Parse SSE: data: {"choices":[{"delta":{"content":"..."}}]}
-  const lines = chunk.split('\n').filter(l => l.startsWith('data: '))
-  for (const line of lines) {
-    const json = JSON.parse(line.slice(6))
-    yield { delta: json.choices[0]?.delta?.content || '', done: false }
-  }
-}
-yield { delta: '', done: true }
-```
+## Roadmap histórico de integraciones
 
-**Esfuerzo estimado:** 0.5 días
-
-## Orden sugerido de activación
+La priorización y los tiempos de los sprints siguientes son una propuesta histórica, no una indicación del estado actual ni una autorización para cambiar proveedores o esquema.
 
 ### Sprint 1: Lanzamiento público (2 semanas)
 
@@ -363,16 +328,16 @@ yield { delta: '', done: true }
 
 | Componente | Estado | Configuración requerida |
 |------------|--------|--------------------------|
-| Base de datos | Funciona (SQLite) | Cambiar a Postgres para producción |
+| Base de datos | Prisma con SQLite (`prisma/schema.prisma`) | PostgreSQL requiere una migración planificada; no es un cambio automático |
 | Auth | Funciona (Argon2id + JWT) | Definir JWT_SECRET |
-| LLM | Parcial: proxy dev (z-ai-sdk) | OpenRouter API key |
-| Vector Store | Parcial: en memoria | Qdrant Cloud URL + key |
+| LLM | OpenRouter con clave; proxy `z-ai-web-dev-sdk` sin ella | `OPENROUTER_API_KEY` para OpenRouter |
+| Vector Store | Qdrant con URL; en memoria sin ella | `QDRANT_URL` y, si corresponde, `QDRANT_API_KEY` |
 | Object Storage | Parcial: filesystem local | Credenciales R2 |
 | Cache | Parcial: en memoria | Upstash Redis URL |
-| Billing | Parcial: sandbox simulado | Tokens de producción de MP |
+| Billing | Integración Mercado Pago y modo de desarrollo | `MERCADO_PAGO_ACCESS_TOKEN` y `MP_WEBHOOK_SECRET` según el entorno |
 | TTS | Parcial: fallback Web Speech | Iniciar servicio Kokoro |
-| Observabilidad | Parcial: logger JSON | Sentry + PostHog + Langfuse DSN |
-| Email | No implementado | Resend API key |
+| Observabilidad | Logger JSON, `SystemEvent` y exportación OTLP opcional | `OTEL_EXPORTER_OTLP_ENDPOINT` para OTLP |
+| Email | Servicio implementado; registro local sin clave | `RESEND_API_KEY` para envío externo |
 | OAuth | No implementado | Apps OAuth de Google y GitHub |
 | Extracción PDF/DOCX | Solo .txt/.md | Worker Python o librerías JS |
 | Re-ranking | Heurístico | Cohere API key |
@@ -384,15 +349,15 @@ Los comandos son los mismos en todos los sistemas operativos salvo la copia del 
 Linux y macOS (bash):
 
 ```bash
-# 1. Copiar template
-cp .env.example .env
+# 1. Crear .env solo si todavía no existe; no sobrescribir una configuración existente
+test -e .env || cp .env.example .env
 
-# 2. Editar .env con tus claves
+# 2. Si .env ya existe, conserva sus valores y agrega manualmente solo las claves necesarias
 nano .env
 
-# 3. Si activaste PostgreSQL, migrar:
-bunx prisma migrate dev --name postgres-init
-bun run seed
+# 3. PostgreSQL requiere un plan de migración de esquema y datos aprobado.
+#    No ejecutes db push, migrate ni seed sobre una base persistente como
+#    sustituto de exportar y validar los datos SQLite.
 
 # 4. Si activaste TTS Kokoro (opcional):
 cd mini-services/tts-service
@@ -411,15 +376,15 @@ bun run dev
 Windows (PowerShell):
 
 ```powershell
-# 1. Copiar template
-Copy-Item .env.example .env
+# 1. Crear .env solo si todavía no existe; no sobrescribir una configuración existente
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
-# 2. Editar .env con tus claves
+# 2. Si .env ya existe, conserva sus valores y agrega manualmente solo las claves necesarias
 notepad .env
 
-# 3. Si activaste PostgreSQL, migrar:
-bunx prisma migrate dev --name postgres-init
-bun run seed
+# 3. PostgreSQL requiere un plan de migración de esquema y datos aprobado.
+#    No ejecutes db push, migrate ni seed sobre una base persistente como
+#    sustituto de exportar y validar los datos SQLite.
 
 # 4. Si activaste TTS Kokoro (opcional):
 cd mini-services\tts-service

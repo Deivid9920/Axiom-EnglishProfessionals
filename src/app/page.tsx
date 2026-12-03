@@ -1610,6 +1610,7 @@ function PathScene({ variant, overworldNodes, moduleInfo, allModulesStatus, done
     >
       <div className="landscape3d w-full h-full">
         <Overworld2D
+          key={moduleInfo.code}
           moduleInfo={moduleInfo}
           allModulesStatus={allModulesStatus}
           phase={phase}
@@ -1682,9 +1683,13 @@ function ModulePath({ moduleCode, onBack, onSelectModule, onStart, user }: {
   user: User
 }) {
   const mod = getModule(moduleCode)
-  const [topics, setTopics] = useState<any[] | null>(null)
-  const [allModulesStatus, setAllModulesStatus] = useState<ModuleArchipelagoStatus[]>([])
-  const [loading, setLoading] = useState(true)
+  const [moduleData, setModuleData] = useState<{
+    moduleCode: string
+    topics: any[]
+    allModulesStatus: ModuleArchipelagoStatus[]
+  } | null>(null)
+  const data = moduleData?.moduleCode === moduleCode ? moduleData : null
+  const loading = !data
   const [certOpen, setCertOpen] = useState(false)
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null)
   const flyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1692,17 +1697,18 @@ function ModulePath({ moduleCode, onBack, onSelectModule, onStart, user }: {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
     Promise.all([
       fetch(`/api/curriculum?module=${moduleCode}`).then(r => r.json()).catch(() => null),
       fetch('/api/adaptive/plan').then(r => r.json()).catch(() => null),
     ]).then(([cur, plan]) => {
       if (cancelled) return
-      setTopics(cur?.ok ? (cur.topics || []) : [])
-      if (plan?.ok && Array.isArray(plan.cards)) {
-        setAllModulesStatus(plan.cards)
-      }
-      setLoading(false)
+      setModuleData(previous => ({
+        moduleCode,
+        topics: cur?.ok ? (cur.topics || []) : [],
+        allModulesStatus: plan?.ok && Array.isArray(plan.cards)
+          ? plan.cards
+          : previous?.allModulesStatus ?? [],
+      }))
     })
     return () => { cancelled = true }
   }, [moduleCode])
@@ -1710,6 +1716,8 @@ function ModulePath({ moduleCode, onBack, onSelectModule, onStart, user }: {
   if (!mod) return null
   if (loading) return <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-[#14A085]" /></div>
 
+  const topics = data.topics
+  const allModulesStatus = data.allModulesStatus
   const sorted = [...(topics || [])].sort((a: any, b: any) => (a.order || 0) - (b.order || 0))
   const isFinal = (t: any) => t.order === 99
   const lessons = sorted.filter((t: any) => !isFinal(t))
@@ -4057,7 +4065,6 @@ function EmailsSection() {
   useEffect(() => {
     const t = setTimeout(() => { load() }, 0)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // R34-b — refresco automático del listado y de la cola cada 30 s mientras el
@@ -4070,7 +4077,6 @@ function EmailsSection() {
   useEffect(() => {
     const iv = setInterval(() => { void loadRef.current() }, EMAILS_AUTO_REFRESH_MS)
     return () => clearInterval(iv)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return (
@@ -4267,7 +4273,6 @@ function AuditSection() {
   useEffect(() => {
     const t = setTimeout(() => { load() }, 0)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return (
@@ -4471,7 +4476,6 @@ function BillingMetricsSection() {
   useEffect(() => {
     const t = setTimeout(() => { load() }, 0)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // R35-a — refresco automático de la vista de conciliación (mismo patrón que la

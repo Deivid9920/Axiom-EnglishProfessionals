@@ -12,6 +12,7 @@ node_modules
 
 # testing
 /coverage
+/tests/e2e/.auth/
 
 # next.js
 /.next/
@@ -30,7 +31,8 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# Archivos de entorno: nunca versionar configuraciones locales ni secretos.
+# Única excepción: plantilla pública sin credenciales reales.
 .env*
 # El archivo de ejemplo SÍ se versiona: documenta las variables sin secretos.
 !.env.example
@@ -80,5 +82,8 @@ coverage/
 %TEMP%/
 
 # Reportes y bitácoras locales de auditoría (no parte del baseline)
-FINAL_REPORT*.md
+/FINAL_REPORT*.md
 worklog.md
+
+# Estado local de sesiones (puede contener cookies)
+/session-files/

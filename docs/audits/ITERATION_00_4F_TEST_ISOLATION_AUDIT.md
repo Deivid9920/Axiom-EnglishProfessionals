@@ -178,8 +178,8 @@ Auditar estáticamente el aislamiento y la seguridad del entorno de pruebas Vite
 |---------|------------|--------|
 | `tests/e2e/coordinator.spec.ts` | `admin@axiom.mx` / `axiom12345` | Credenciales de admin en código fuente |
 | `tests/load/api-load.js` | Credenciales demo | Credenciales en prueba de carga |
-| `.env` | `JWT_SECRET=axiom-dev-jwt-secret-0123456789abcdef0123456789abcdef` | Secreto JWT en texto plano |
-| `.env` | `CRON_SECRET=dev-cron-secret-axiom` | Secreto de cron en texto plano |
+| `.env` | `JWT_SECRET=[REDACTED local development secret]` | Secreto JWT en texto plano |
+| `.env` | `CRON_SECRET=[REDACTED local development secret]` | Secreto de cron en texto plano |
 
 **Conclusión:** Existen credenciales y secretos hardcodeados en archivos de prueba y `.env`. Esto es aceptable para desarrollo local pero no para CI/CD sin variables de entorno seguras.
 

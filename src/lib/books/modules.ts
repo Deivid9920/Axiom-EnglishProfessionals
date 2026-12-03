@@ -1,5 +1,5 @@
 // Definición de los 10 módulos CEFR del curso de inglés (450 h formales).
-// Fuente de alcance: «Modulos ingles Axiom.pdf» (progresión didáctica A1.1 → B1.2)
+// Fuente de alcance: «docs/curriculo/Modulos ingles Axiom.pdf» (progresión didáctica A1.1 → B1.2)
 // calibrada contra el MCER/CEFR del Consejo de Europa y el Companion Volume.
 // Arquitectura de cada módulo de 45 h: Grammar 10 h · Writing 8 h · Speaking 10 h
 // · Listening 8 h · Vocabulary+Pronunciation 5 h · Review+exam 4 h.

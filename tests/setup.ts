@@ -1,35 +1,18 @@
-// Vitest setup — runs before all tests
-// Uses a separate test DB to avoid polluting the dev DB
+// Vitest setup — runs before all tests against an isolated temporary database.
 
-import path from 'path'
-import { execSync } from 'child_process'
 import { beforeAll, afterAll, beforeEach } from 'vitest'
+import { getIsolatedTestDatabase } from './test-database'
 
-const TEST_DB = path.resolve(process.cwd(), 'db', 'test.db')
-
-process.env.DATABASE_URL = `file:${TEST_DB.replace(/\\/g, '/')}`
+const { databaseUrl } = getIsolatedTestDatabase('unit')
 // Asignación intencional de NODE_ENV: es de sólo lectura en los tipos de Node
 ;(process.env as Record<string, string>).NODE_ENV = 'test'
 process.env.JWT_SECRET = 'test-jwt-secret-for-vitest-only-32chars'
 
 import { PrismaClient } from '@prisma/client'
 
-const prisma = new PrismaClient()
+const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } })
 
 beforeAll(async () => {
-  // Aplica el esquema a la BD de pruebas antes de conectar (db push es idempotente)
-  const prismaBin = process.platform === 'win32'
-    ? path.resolve(process.cwd(), 'node_modules', '.bin', 'prisma.CMD')
-    : path.resolve(process.cwd(), 'node_modules', '.bin', 'prisma')
-  try {
-    execSync(`"${prismaBin}" db push --skip-generate --accept-data-loss`, {
-      env: { ...process.env }, // process.env.DATABASE_URL tiene precedencia sobre .env
-      stdio: 'pipe',
-    })
-  } catch (err) {
-    console.error('[setup] prisma db push falló:', err)
-    throw err
-  }
   await prisma.$connect()
 })
 
@@ -74,11 +57,7 @@ beforeEach(async () => {
     'User',
   ]
   for (const table of tables) {
-    try {
-      await prisma[table].deleteMany({})
-    } catch {
-      // table may not exist; skip
-    }
+    await prisma[table].deleteMany({})
   }
 })
 
