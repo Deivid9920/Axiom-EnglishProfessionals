@@ -1,0 +1,72 @@
+# AXIOM — Topología de referencia para autoalojamiento (Hetzner + Coolify o
+# cualquier host con Docker Compose).
+#
+# No incluye PostgreSQL ni Qdrant: el diagnóstico de Fase VI (§7.3 de PHASES.md)
+# concluye que no están justificados con el consumo medido del piloto. Se añaden
+# como servicios cuando la concurrencia o la persistencia lo exijan, no antes.
+#
+# Persistencia obligatoria: `db-data` (SQLite) y `storage-data` (documentos de
+# usuario). Sin volúmenes, un redespliegue pierde la base y los archivos
+# subidos: el contenedor tiene sistema de ficheros efímero.
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: file:/data/custom.db
+      JWT_SECRET: ${JWT_SECRET:?Definir en .env del host: openssl rand -base64 48}
+      CRON_SECRET: ${CRON_SECRET:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_NIM_BASE_URL: ${NVIDIA_NIM_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-}
+      FALLBACK_MODEL: ${FALLBACK_MODEL:-openai/gpt-5.4-mini}
+      HF_TOKEN: ${HF_TOKEN:-}
+      QDRANT_URL: ${QDRANT_URL:-}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      MERCADO_PAGO_ACCESS_TOKEN: ${MERCADO_PAGO_ACCESS_TOKEN:-}
+      MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
+      MP_WEBHOOK_SECRET_PREVIOUS: ${MP_WEBHOOK_SECRET_PREVIOUS:-}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      TTS_SERVICE_URL: ${TTS_SERVICE_URL:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    volumes:
+      # La base vive en /data y los documentos en /app/storage.
+      - db-data:/data
+      - storage-data:/app/storage
+    networks:
+      - axiom
+
+  # Proxy TLS. Termina HTTPS y reenvía al conteneddor de la app.
+  # Cambia `:81` por `:443` si expones el host directamente.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${CADDY_HTTP_PORT:-81}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+    networks:
+      - axiom
+
+volumes:
+  db-data:
+  storage-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  axiom:
+    driver: bridge

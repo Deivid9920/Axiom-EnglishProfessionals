@@ -5,6 +5,7 @@
 
 import { db } from '@/lib/db'
 import { logger, audit } from '@/lib/observability'
+import { registerUser } from '@/lib/auth'
 import { type Role } from '@/lib/types'
 
 export type RoleInGroup = 'student' | 'maestro'
@@ -432,6 +433,38 @@ export async function createGroup(opts: {
   return { ok: true, groupId: group.id }
 }
 
+export async function renameGroup(opts: {
+  coordinatorId: string
+  groupId: string
+  name: string
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const name = opts.name.trim()
+  if (name.length < 2 || name.length > 80) {
+    return { ok: false, error: 'El nombre del grupo debe tener entre 2 y 80 caracteres' }
+  }
+  const group = await db.group.findUnique({ where: { id: opts.groupId } })
+  if (!group) return { ok: false, error: 'Grupo no encontrado' }
+  if (group.coordinatorId !== opts.coordinatorId) {
+    await audit('groups.rename_denied', {
+      userId: opts.coordinatorId,
+      resourceType: 'group',
+      resourceId: opts.groupId,
+    })
+    return { ok: false, error: 'Sólo el coordinador del grupo puede editarlo' }
+  }
+  if (group.name === name) return { ok: true }
+
+  await db.group.update({ where: { id: opts.groupId }, data: { name } })
+  await audit('groups.renamed', {
+    userId: opts.coordinatorId,
+    resourceType: 'group',
+    resourceId: opts.groupId,
+    metadata: { name, previousName: group.name },
+  })
+  logger.info('groups.renamed', { group_id: opts.groupId, coordinator_id: opts.coordinatorId })
+  return { ok: true }
+}
+
 export async function deleteGroup(opts: {
   coordinatorId: string
   groupId: string
@@ -453,6 +486,143 @@ export async function deleteGroup(opts: {
     resourceType: 'group',
     resourceId: opts.groupId,
   })
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------- altas de usuarios con rol
+
+/**
+ * Da de alta una cuenta con el rol indicado (alumno, maestro o coordinador).
+ *
+ * Reutiliza `registerUser` para no duplicar validación de correo, fuerza de
+ * contraseña, perfil y suscripción inicial; después sustituye el rol
+ * STUDENT que ese flujo asigna por el rol solicitado. El rol ADMIN nunca se
+ * otorga desde aquí: requiere el panel de un administrador.
+ */
+export async function createUserWithRole(opts: {
+  actorId: string
+  actorRoles: Role[]
+  email: string
+  password: string
+  name: string
+  role: 'STUDENT' | 'MAESTRO' | 'COORDINADOR'
+  // Institución del actor que da de alta. Sin ella, el usuario queda sin
+  // afiliación institucional (sólo válido para altas de ADMIN sin institución).
+  institutionId?: string | null
+}): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+  if (opts.role === 'COORDINADOR' && !opts.actorRoles.includes('ADMIN') && !opts.actorRoles.includes('COORDINADOR')) {
+    return { ok: false, error: 'No tienes permiso para dar de alta coordinadores' }
+  }
+
+  // El rol destino debe existir ANTES de crear la cuenta: en caso contrario se
+  // dejaría una cuenta registrada con el rol STUDENT que asigna `registerUser`
+  // y sin el rol pedido (cuenta a medias).
+  const targetRole = await db.role.findUnique({ where: { name: opts.role } })
+  if (!targetRole) {
+    return { ok: false, error: `Rol ${opts.role} no existe en el sistema` }
+  }
+  const studentRole = await db.role.findUnique({ where: { name: 'STUDENT' } })
+
+  // La institución se propaga al alta: un coordinador o maestro creado desde el
+  // panel hereda la afiliación institucional del actor. Sin este paso la cuenta
+  // quedaba sin institución y el aislamiento institucional resultaba ineficaz.
+  //
+  // Además de existir, la institución debe pertenecer al actor: en caso contrario
+  // un coordinador podría dar de alta cuentas en una institución ajena sólo
+  // conociendo su identificador (acceso horizontal). El administrador sin
+  // afiliación actúa sobre cualquier institución verificada.
+  let institutionCode: string | undefined
+  if (opts.institutionId) {
+    const inst = await db.institution.findUnique({
+      where: { id: opts.institutionId },
+      select: { verificationCode: true, status: true },
+    })
+    if (!inst) return { ok: false, error: 'Institución no encontrada' }
+    if (inst.status !== 'VERIFIED') {
+      return { ok: false, error: 'La institución aún no está verificada' }
+    }
+    if (!opts.actorRoles.includes('ADMIN')) {
+      const afiliacion = await db.user.findUnique({
+        where: { id: opts.actorId },
+        select: { institutionId: true },
+      })
+      if (afiliacion?.institutionId !== opts.institutionId) {
+        await audit('users.create_denied', {
+          userId: opts.actorId,
+          resourceType: 'user',
+          resourceId: opts.institutionId,
+        })
+        return { ok: false, error: 'La institución no corresponde a tu cuenta' }
+      }
+    }
+    institutionCode = inst.verificationCode
+  }
+
+  const created = await registerUser({
+    email: opts.email,
+    password: opts.password,
+    name: opts.name,
+    institutionCode,
+  })
+  if (!created.ok) return { ok: false, error: created.error }
+
+  try {
+    await db.$transaction(async tx => {
+      if (studentRole) {
+        await tx.userRole.deleteMany({ where: { userId: created.userId, roleId: studentRole.id } })
+      }
+      await tx.userRole.create({ data: { userId: created.userId, roleId: targetRole.id } })
+    })
+  } catch {
+    return { ok: false, error: 'No se pudo aplicar el rol a la cuenta nueva' }
+  }
+
+  await audit('users.created', {
+    userId: opts.actorId,
+    resourceType: 'user',
+    resourceId: created.userId,
+    metadata: {
+      role: opts.role, email: opts.email.toLowerCase().trim(),
+      ...(opts.institutionId ? { institutionId: opts.institutionId } : {}),
+    },
+  })
+  logger.info('users.created', { actor_id: opts.actorId, user_id: created.userId, role: opts.role, institution_id: opts.institutionId ?? null })
+  return { ok: true, userId: created.userId }
+}
+
+/** Cambia el rol de una cuenta (sólo ADMIN). Un usuario conserva un único rol. */
+export async function setUserRole(opts: {
+  actorId: string
+  userId: string
+  role: Role
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Nadie cambia su propio rol: ni se asciende ni se degrada. Un administrador
+  // que se quitara el rol ADMIN perderia el acceso al panel sin poder
+  // restaurarlo desde la propia cuenta.
+  if (opts.userId === opts.actorId) {
+    return { ok: false, error: 'No puedes cambiar tu propio rol; pide a otro administrador que lo haga' }
+  }
+  const user = await db.user.findUnique({ where: { id: opts.userId } })
+  if (!user) return { ok: false, error: 'Usuario no encontrado' }
+  const role = await db.role.findUnique({ where: { name: opts.role } })
+  if (!role) return { ok: false, error: `Rol ${opts.role} no existe en el sistema` }
+
+  try {
+    await db.$transaction(async tx => {
+      await tx.userRole.deleteMany({ where: { userId: opts.userId } })
+      await tx.userRole.create({ data: { userId: opts.userId, roleId: role.id } })
+    })
+  } catch {
+    return { ok: false, error: 'No se pudo actualizar el rol de la cuenta' }
+  }
+
+  await audit('users.role_changed', {
+    userId: opts.actorId,
+    resourceType: 'user',
+    resourceId: opts.userId,
+    metadata: { role: opts.role },
+  })
+  logger.info('users.role_changed', { actor_id: opts.actorId, user_id: opts.userId, role: opts.role })
   return { ok: true }
 }
 

@@ -1,0 +1,39 @@
+# PostgreSQL local para depuracion manual de las pruebas de integracion.
+#
+# No forma parte del despliegue: las pruebas automatizadas usan Testcontainers,
+# que aprovisiona su propio contenedor y lo destruye. Este archivo existe para
+# poder inspeccionar la base a mano mientras se depura.
+#
+#   docker compose -f docker-compose.test.yml up -d
+#   DATABASE_URL="postgresql://axiom_test:axiom_test_password@localhost:5433/axiom_test" bun run db:push
+#   bun run scripts/seed.ts
+#   docker compose -f docker-compose.test.yml down -v
+#
+# El puerto 5433 evita colision con una instalacion local de PostgreSQL en 5432.
+# Las credenciales son exclusivas de este entorno y no se comparten con desarrollo
+# ni produccion.
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: axiom-postgres-test
+    environment:
+      POSTGRES_DB: axiom_test
+      POSTGRES_USER: axiom_test
+      POSTGRES_PASSWORD: axiom_test_password
+      # Diagnostico en espanol: evita valores dependientes del entorno.
+      LC_ALL: C.UTF-8
+    ports:
+      - "5433:5432"
+    volumes:
+      - axiom-postgres-test-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U axiom_test -d axiom_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Sin restart: es una instancia de depuracion, no un servicio persistente.
+    profiles: ["manual"]
+
+volumes:
+  axiom-postgres-test-data:

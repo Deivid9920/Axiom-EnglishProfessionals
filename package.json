@@ -16,6 +16,7 @@
     "db:studio": "prisma studio",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:e2e": "playwright test",
     "test:load": "k6 run tests/load/api-load.js"
   },
@@ -112,6 +113,7 @@
   "devDependencies": {
     "@playwright/test": "^1.61.1",
     "@tailwindcss/postcss": "^4",
+    "@testcontainers/postgresql": "^12.2.2",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -123,6 +125,7 @@
     "eslint-config-next": "^16.5.0",
     "k6": "^0.0.0",
     "tailwindcss": "^4",
+    "testcontainers": "^12.2.2",
     "tw-animate-css": "^1.3.5",
     "typescript": "^5",
     "vitest": "^4.1.12"

@@ -3,6 +3,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { prismaE2E } from './e2e-database'
 import { getIsolatedTestDatabase } from '../test-database'
+import { loadDotEnv } from './load-dot-env'
+
+// El proceso de Playwright no expone `.env`: solo el servidor que lanza lo hace.
+// Sin esta carga, una prueba que dependa de una variable de entorno del proyecto
+// falla por configuracion ausente y no por un defecto del sistema.
+loadDotEnv()
 
 // R25 — E2E del panel de coordinación: grupos, membresías y progreso de sólo lectura.
 // Un solo login (rate limiter: 5 intentos / 15 min por IP).

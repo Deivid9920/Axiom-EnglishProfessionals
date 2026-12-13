@@ -58,6 +58,13 @@ model User {
   institutionId         String?
   institution           Institution? @relation(fields: [institutionId], references: [id], onDelete: SetNull)
 
+
+  // Membresias (Fases 5-7): licencias institucionales, solicitudes y estado
+  // comercial vigente del usuario. Ver StudentLicense y UserMembership.
+  licenses              StudentLicense[]
+  enrollmentRequests    EnrollmentRequest[]
+  leaveRequests         LeaveRequest[]
+  memberships           UserMembership[]
   @@index([email])
   @@index([createdAt])
 }
@@ -77,6 +84,18 @@ model Institution {
   groups           Group[]
   people           User[]
 
+
+  // Membresias (Fase 5): plazas de estudiante contratadas por la institucion.
+  // El valor 0 significa "sin licencias emitidas todavia" y bloquea la
+  // aprobacion de incorporaciones hasta que un administrador lo ajuste.
+  seatsContracted   Int      @default(0)
+  // Personal administrativo y docente. No consume licencias de estudiante
+  // (regla 4.5): sus limites se definen por contratacion, no por plaza.
+  staffSeats       Int      @default(0)
+
+  licenses         StudentLicense[]
+  enrollmentRequests EnrollmentRequest[]
+  leaveRequests    LeaveRequest[]
   @@index([status])
 }
 
@@ -301,6 +320,135 @@ model Payment {
   @@index([userId, createdAt])
   @@index([status])
   @@index([providerPaymentId])
+}
+
+// 4.5 MEMBRESIAS - licencias institucionales, solicitudes y estados (Fases 5-7)
+
+// Una licencia representa UNA plaza de acceso institucional contratada. Es
+// independiente de GroupMember: cambiar de grupo no consume una nueva licencia
+// (regla 4.3) y una solicitud pendiente tampoco la consume (regla 4.4).
+model StudentLicense {
+  id             String @id @default(cuid())
+  institutionId  String
+  institution    Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  // Titular de la plaza. Null mientras la licencia esta disponible (sin asignar).
+  studentId      String?
+  student        User?   @relation(fields: [studentId], references: [id], onDelete: SetNull)
+
+  status         String @default("available") // available | assigned | suspended | released | expired
+
+  // Grupo academico vigente del titular. Referencia operativa, no el origen
+  // del derecho: la licencia sobrevive a los cambios de grupo.
+  currentGroupId String?
+
+  // Trazabilidad de la decision de asignacion y liberacion (regla 5.2).
+  assignedAt     DateTime?
+  assignedById   String?
+  releasedAt     DateTime?
+  releasedById   String?
+  releaseReason  String? // cambio de grupo | baja aprobada | termino de contrato | correccion
+
+  // Vencimiento comercial. Null = sigue la vigencia del contrato institucional.
+  expiresAt      DateTime?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([institutionId, status])
+  @@index([studentId])
+  @@index([currentGroupId])
+}
+
+// Solicitud de incorporacion a la institucion. No consume licencia mientras
+// esta pending; el consumo ocurre en la aprobacion, de forma atomica (Fase 5).
+model EnrollmentRequest {
+  id             String @id @default(cuid())
+  institutionId  String
+  institution    Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  studentId      String
+  student        User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  status         String @default("pending") // pending | approved | rejected | canceled | expired
+  requestedAt    DateTime @default(now())
+  decidedAt      DateTime?
+  decidedById    String?
+  decisionNote   String?
+  // Licencia asignada al aprobar. Se rellena solo si la aprobacion tuvo exito.
+  licenseId      String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([institutionId, status])
+  @@index([studentId, status])
+}
+
+// Solicitud de baja de un grupo. La autorizacion del maestro y la decision
+// sobre la licencia institucional son pasos distintos (documento 5.2).
+model LeaveRequest {
+  id             String @id @default(cuid())
+  institutionId  String
+  institution    Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  studentId      String
+  student        User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  groupId        String
+  group          Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  // Paso docente: autorizar o rechazar la salida del grupo.
+  status         String @default("pending") // pending | teacher_authorized | teacher_rejected | canceled | left | license_released
+  teacherId      String?
+  teacherDecidedAt DateTime?
+  teacherNote    String?
+
+  // Paso del coordinador: conservar o liberar la licencia institucional.
+  coordinatorId  String?
+  coordinatorDecidedAt DateTime?
+  licenseKept    Boolean?
+  licenseId      String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([institutionId, status])
+  @@index([studentId, status])
+  @@index([groupId])
+}
+
+// Estado comercial vigente de un usuario: acceso gratuito, Individual Pro o
+// institucional. Garantiza la exclusividad de la regla 4.1 sin borrar la
+// suscripcion Individual Pro ni su tiempo restante.
+model UserMembership {
+  id             String @id @default(cuid())
+  userId         String
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // commercial | institutional
+  kind           String
+  planCode       String? // plan comercial activo: basico | pro | equipo | enterprise
+  status         String @default("free") // free | pro | institutional | frozen
+
+  // Vigencia efectiva del acceso actual.
+  startsAt       DateTime @default(now())
+  endsAt         DateTime?
+  isActive       Boolean @default(true)
+
+  // Suscripcion individual congelada por afiliacion institucional (Fase 6).
+  // Conserva el periodo original para restaurar el tiempo restante exacto.
+  frozenSubscriptionId String?
+  frozenAt       DateTime?
+  frozenRemainingDays Int?
+
+  // Institucion que origina el acceso cuando kind = institutional.
+  institutionId  String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userId, isActive])
+  @@index([kind, status])
 }
 
 // 5. LEARNING SESSIONS
@@ -1187,6 +1335,7 @@ model Group {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  leaveRequests LeaveRequest[]
   @@index([coordinatorId])
   @@index([institutionId])
 }

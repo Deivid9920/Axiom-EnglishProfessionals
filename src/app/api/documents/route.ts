@@ -144,6 +144,8 @@ export async function POST(req: NextRequest) {
         chunkId: chunkRecord.id,
         content: chunk.content,
         documentId: doc.id,
+        // Fase IV (PHASES.md 5.5): propietario del chunk para el aislamiento.
+        userId: ctx.userId,
         domain: domain || undefined,
         source: 'user_document',
         sourceId: doc.id,

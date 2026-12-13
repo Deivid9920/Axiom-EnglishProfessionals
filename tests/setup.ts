@@ -49,6 +49,11 @@ beforeEach(async () => {
     'PasswordResetToken',
     'UserRole',
     'UserProfile',
+      // Membresias (fases 5-8): se limpian antes de User por las FK.
+      'StudentLicense',
+      'EnrollmentRequest',
+      'LeaveRequest',
+      'UserMembership',
     'GroupMember',   // R25: antes de User/Group por las FK
     'Group',         // R25: coordinador referencia a User
     'Institution',   // R25: sin FK hacia User, va al final de las nuevas

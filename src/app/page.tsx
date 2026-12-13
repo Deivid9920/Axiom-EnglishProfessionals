@@ -23,12 +23,15 @@ import {
 } from 'recharts'
 
 import { COURSE_MODULES, getModule, BLOCK_LABELS, type CourseModule } from '@/lib/books/modules'
+import { scenePhaseForDate, sceneVariantFor } from '@/lib/world/scene'
 import { motion, AnimatePresence } from 'framer-motion'
 import confetti from 'canvas-confetti'
 import PremiumStudio from '@/components/premium-studio'
 import PlansView from '@/components/plans-view'
 import CoordinatorView from '@/components/coordinator-view' // R25: panel de coordinación (grupos e instituciones)
+import AdminUsersView from '@/components/admin-users-view' // Altas de usuarios con rol y listado de roles
 import { thetaToAvance, avanceLabel, avanceHint } from '@/lib/adaptive/avance'
+import { ISLAND_NAMES } from '@/lib/world/islands'
 import { scoreWriting, scoreSpeaking } from '@/lib/scoring'
 import dynamic from 'next/dynamic'
 
@@ -41,8 +44,17 @@ const Mascot3D = dynamic(() => import('@/components/scene3d').then(m => m.Mascot
 import type { Overworld2DNode, ModuleArchipelagoStatus } from '@/components/overworld2d'
 const Overworld2D = dynamic(() => import('@/components/overworld2d').then(m => m.Overworld2D), { ssr: false })
 const WorldMap2D = dynamic(() => import('@/components/worldmap2d').then(m => m.WorldMap2D), { ssr: false })
+// Punto 5 — encabezado de autenticación con three.js (ondas fluidas + orbes).
+// Carga diferida con ssr:false: three.js no entra en el bundle inicial ni en el SSR.
+const AuthHero3D = dynamic(() => import('@/components/auth-hero-3d').then(m => m.AuthHero3D), { ssr: false })
 import { LemurVineTransition } from '@/components/lemur-vine-transition'
-const TravelGlobe = dynamic(() => import('@/components/scene3d').then(m => m.TravelGlobe), { ssr: false })
+// Fase IX (PHASES 10) - maquina de estados de la mascota: un animo por evento real
+import {
+  MascotScheduler,
+  MASCOT_EVENT,
+  type MascotEvent,
+  type MascotEventDetail,
+} from '@/lib/world/mascot'
 
 // Sonda ligera de WebGL (una vez por sesión) para decidir mascota 3D vs SVG
 function probeWebGL(): boolean {
@@ -74,7 +86,7 @@ interface ActiveLesson {
 }
 interface Subscription {
   planCode: string;
-  features: { maxSessionsPerMonth: number; ragEnabled: boolean; voiceEnabled: boolean; teamEnabled: boolean; adminEnabled: boolean; prioritySupport: boolean } | null;
+  features: { maxSessionsPerMonth: number; professionalStudioEnabled: boolean; ragEnabled: boolean; voiceEnabled: boolean; teamEnabled: boolean; adminEnabled: boolean; prioritySupport: boolean } | null;
   subscription: { id: string; status: string; cadence: string; currentPeriodStart: string; currentPeriodEnd: string; cancelAtPeriodEnd: boolean } | null;
 }
 
@@ -114,6 +126,9 @@ export default function Home() {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<'auth' | 'app'>('auth')
+  // Fase del cielo compartida: el encabezado de autenticación y el mundo usan
+  // la misma regla (lib/world/scene.ts), así la sesión y el mapa no se contradicen.
+  const phase = useScenePhase()
 
   // La consulta de sesión devuelve promesas con callbacks diferidos: los
   // cambios de estado ocurren tras resolver el fetch, no durante el montaje.
@@ -142,7 +157,7 @@ export default function Home() {
     )
   }
 
-  if (view === 'auth' || !user) return <AuthScreen onAuthed={(u) => { setUser(u); setView('app') }} />
+  if (view === 'auth' || !user) return <AuthScreen onAuthed={(u) => { setUser(u); setView('app') }} skyPhase={phase} />
   return <AppShell user={user} onLogout={() => { setUser(null); setView('auth') }} />
 }
 
@@ -155,7 +170,7 @@ const AUTH_MESSAGES = [
   { icon: 'public', title: 'Diseñado para profesionistas mexicanos', sub: 'Contexto, vocabulario y escenarios de tu industria y tu mercado.' },
 ]
 
-function AuthScreen({ onAuthed }: { onAuthed: (u: User) => void }) {
+function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPhase: ScenePhase }) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -199,8 +214,9 @@ function AuthScreen({ onAuthed }: { onAuthed: (u: User) => void }) {
     <main className="grid grid-cols-1 md:grid-cols-2 min-h-screen bg-crema">
       {/* Left — warm gradient hero with rotating motivational messages */}
       <section className="hidden md:flex auth-hero-warm relative p-12 lg:p-20 flex-col justify-between text-white overflow-hidden" aria-label="Presentación Axiom">
-        <div className="orb" style={{ top: '-80px', right: '-80px', width: '320px', height: '320px', background: 'radial-gradient(circle, rgba(233, 184, 62, 0.5) 0%, transparent 70%)' }} />
-        <div className="orb" style={{ bottom: '-60px', left: '-60px', width: '260px', height: '260px', background: 'radial-gradient(circle, rgba(244, 163, 138, 0.5) 0%, transparent 70%)', animationDelay: '2s' }} />
+        <AuthHero3D phase={skyPhase} className="absolute inset-0 w-full h-full" />
+        {/* Velo oscuro: mantiene el contraste del texto sobre la escena 3D */}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/10 to-black/45 pointer-events-none" />
 
         <div className="relative z-10 flex items-center gap-3 cursor-pointer select-none">
           <AxiomLogo size={44} light />
@@ -326,6 +342,33 @@ function AuthScreen({ onAuthed }: { onAuthed: (u: User) => void }) {
 type TabKey = 'dashboard' | 'chat' | 'reading' | 'writing' | 'voice' | 'premium' | 'plans' | 'metrics' | 'coordinacion' | 'admin' | 'perfil'
 
 // Subtítulo del nodo en el camino según su bloque (R14)
+// Fase IX (§10.3): preferencia de movimiento reducido del sistema.
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState<boolean>(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    // El estado inicial ya leyó matchMedia; aquí sólo se sincroniza si cambió
+    // entre el primer render y el montaje, y se escuchan los cambios reales.
+    const sync = () => setReduced(mq.matches)
+    const t = window.setTimeout(sync, 0)
+    mq.addEventListener?.('change', sync)
+    return () => { window.clearTimeout(t); mq.removeEventListener?.('change', sync) }
+  }, [])
+  return reduced
+}
+
+// Nombre corto de la isla para los mensajes de Axi. COURSE_MODULES e
+// ISLAND_NAMES comparten índice, así que el código del módulo basta.
+function islandName(code: string): string {
+  const idx = COURSE_MODULES.findIndex(m => m.code === code)
+  const name = idx >= 0 ? ISLAND_NAMES[idx] : undefined
+  if (!name) return 'la isla'
+  return name.split('·')[0].trim() || 'la isla'
+}
+
 function lessonSubtitle(block: string): string {
   const labels: Record<string, string> = {
     grammar: 'Gramática', vocab: 'Vocabulario', writing: 'Escritura',
@@ -335,11 +378,25 @@ function lessonSubtitle(block: string): string {
 }
 
 function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const reducedMotion = useReducedMotion()
   const [tab, setTab] = useState<TabKey>('dashboard')
   const [lesson, setLesson] = useState<ActiveLesson | null>(null)
   const [pathModule, setPathModule] = useState<string | null>(null)
   const [vineTarget, setVineTarget] = useState<string | null>(null)
+  // El mundo (globo 2D) es una escena a pantalla completa: si el documento
+  // queda con scroll por haber visitado antes una vista larga (chat, metricas,
+  // panel), el encabezado sticky tapa la parte alta de la escena y con ella los
+  // botones para entrar a la isla. Al entrar al mundo se vuelve al inicio.
+  const worldVisible = tab === 'dashboard' && !lesson && !pathModule
+  useEffect(() => {
+    if (!worldVisible) return
+    window.scrollTo({ top: 0, left: 0 })
+  }, [worldVisible])
   const openIslandWithVine = useCallback((code: string) => {
+    // Fase IX: Axi reacciona a la seleccion REAL de la isla.
+    window.dispatchEvent(new CustomEvent(MASCOT_EVENT, {
+      detail: { event: 'island-selected', island: islandName(code) },
+    }))
     setVineTarget(code)
   }, [])
   const handleVineMidpoint = useCallback(() => {
@@ -350,6 +407,17 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   }, [])
   const handleVineComplete = useCallback(() => {
     setVineTarget(null)
+    // Fase IX: al quedar la isla abierta, Axi saluda dentro de la escena.
+    if (pathModule) {
+      window.dispatchEvent(new CustomEvent(MASCOT_EVENT, {
+        detail: { event: 'island-entered', island: islandName(pathModule) },
+      }))
+    }
+  }, [pathModule])
+  // Fase IX (§10.1): Axi reacciona a la entrada REAL en una actividad.
+  const startLesson = useCallback((l: ActiveLesson) => {
+    window.dispatchEvent(new CustomEvent(MASCOT_EVENT, { detail: { event: 'activity-started' } }))
+    setLesson(l)
   }, [])
   const [termsOpen, setTermsOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -461,7 +529,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       if (res.ok) {
         setChipsTick(t => t + 1)
         toast.success('Nodo completado. Tus métricas se han actualizado.')
-        window.dispatchEvent(new CustomEvent(MASCOT_EVENT, { detail: { msg: '¡Nodo completado! Así se vuela.' } }))
+        window.dispatchEvent(new CustomEvent(MASCOT_EVENT, { detail: { event: 'node-completed' } }))
       }
     } catch { /* el progreso no bloquea el flujo de la lección */ }
   }
@@ -472,7 +540,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
     setChipsTick(t => t + 1)
     if (r.completed) {
       toast.success('¡Nodo dominado! Tus métricas y tu repaso se actualizaron.')
-      window.dispatchEvent(new CustomEvent(MASCOT_EVENT, { detail: { msg: '¡Nodo dominado! ¡Espectacular!' } }))
+      window.dispatchEvent(new CustomEvent(MASCOT_EVENT, { detail: { event: 'node-completed' } }))
     }
     else toast.info(`Sesión ${r.sessionNumber} de ${r.requiredSessions} registrada. La constancia manda.`)
   }
@@ -574,7 +642,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                   ? <FinalEvalTab lesson={lesson} onExit={() => setLesson(null)} onComplete={completeLesson} user={user} />
                   : <SessionRunner lesson={lesson} immersion={profile?.immersion} onExit={() => setLesson(null)} onDone={handleSessionDone} />
               ) : pathModule ? (
-                <ModulePath moduleCode={pathModule} onBack={() => setPathModule(null)} onSelectModule={setPathModule} onStart={setLesson} user={user} />
+                <ModulePath moduleCode={pathModule} onBack={() => setPathModule(null)} onSelectModule={setPathModule} onStart={startLesson} user={user} />
               ) : (
                 <DashboardTab user={user} profile={profile} onOpenModule={openIslandWithVine} />
               ))}
@@ -623,7 +691,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       {/* R16: overlay de Términos y condiciones */}
       {termsOpen && <TermsModal onClose={() => setTermsOpen(false)} />}
       {/* R17: mascota guía «Axi» — saluda, celebra nodos y anima la racha */}
-      <Mascota streak={chips.streak} />
+      <Mascota streak={chips.streak} reduced={reducedMotion} />
       {/* R15: overlay de test de colocación para usuarios sin colocar */}
       {placementActive && (
         <PlacementOverlay onDone={() => { setPlacementDismissed(true); void loadProfile(); setChipsTick(t => t + 1) }} />
@@ -1066,6 +1134,10 @@ function DashboardTab({ user, profile, onOpenModule }: {
 
   if (repasoOpen) return <RepasoRunner onClose={() => { setRepasoOpen(false); fetch('/api/srs?limit=1').then(r => r.json()).then(d => { if (d?.ok) setDue(d.dueCount || 0) }).catch(() => {}) }} />
 
+  // El mundo principal tras iniciar sesión es el globo 2D giratorio: la
+  // integración del hub 3D de la Fase VII se retiró porque no mejoraba la
+  // navegación respecto al globo y añadía una segunda escena que mantener.
+  // El progreso sigue siendo el del plan (/api/adaptive/plan), sin duplicarlo.
   return (
     <WorldMap2D
       cards={cards}
@@ -1081,10 +1153,8 @@ function DashboardTab({ user, profile, onOpenModule }: {
 // 1b. CAMINO — banner teal + zigzag de nodos por módulo CEFR (completada/actual/bloqueada/final)
 // ===================== R16 — ESCENARIOS DEL CAMINO =====================
 
-// Variante de escenario según el número del módulo (ciclo de 6 mundos)
-function sceneVariantFor(moduleIndex: number): number {
-  return ((((moduleIndex - 1) % 6) + 6) % 6) + 1
-}
+// Variante de escenario: regla compartida con el mundo 3D (lib/world/scene.ts)
+
 
 // Árbol frondoso con copa en capas
 function TreeCanopy({ crown, trunk = '#7A5230', size = 1 }: { crown: [string, string]; trunk?: string; size?: number }) {
@@ -1208,18 +1278,47 @@ function RiverBand({ tone }: { tone: 'river' | 'lake' }) {
 // Contenedor del escenario: cielo, suelo, flora lateral y partículas
 // ===================== R17 — CICLO DÍA/NOCHE SEGÚN HORA LOCAL =====================
 type ScenePhase = 'dawn' | 'day' | 'dusk' | 'night'
+// Ciclo día/noche: regla compartida con el mundo 3D (lib/world/scene.ts)
 function scenePhase(d: Date = new Date()): ScenePhase {
-  const h = d.getHours() + d.getMinutes() / 60
-  if (h >= 5 && h < 8) return 'dawn'
-  if (h >= 8 && h < 18) return 'day'
-  if (h >= 18 && h < 20.5) return 'dusk'
-  return 'night'
+  return scenePhaseForDate(d)
 }
 function useScenePhase(): ScenePhase {
   const [phase, setPhase] = useState<ScenePhase>(() => (typeof window === 'undefined' ? 'day' : scenePhase()))
   useEffect(() => {
-    const id = window.setInterval(() => setPhase(scenePhase()), 5 * 60 * 1000)
-    return () => window.clearInterval(id)
+    // Antes se comprobaba cada 5 min. Como los umbrales del cielo están en
+    // horas exactas (5, 8, 18 y 20.5), un usuario podia quedarse hasta 5 min
+    // con la fase anterior ya visible en el reloj: a las 20:01 el cielo aun
+    // decia "dia" aunque la regla ya habia cambiado. Ahora se alinea la
+    // siguiente comprobacion al proximo umbral y se revisa la fase en cuanto
+    // se recupera la pestaña (visibilitychange), que es cuando mas se nota.
+    const UMBRALES = [5, 8, 18, 20.5]
+
+    function msHastaProximoUmbral(now: Date): number {
+      const h = now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600
+      const siguiente = UMBRALES.find(b => b > h)
+      // Proximo umbral hoy, o el primero de mañana si ya pasaron todos.
+      const delta = siguiente !== undefined ? siguiente - h : 24 - h + UMBRALES[0]
+      return Math.max(1000, Math.ceil(delta * 3600 * 1000) + 1000)
+    }
+
+    let timer = 0
+    function programar() {
+      timer = window.setTimeout(() => {
+        setPhase(scenePhase())
+        programar()
+      }, msHastaProximoUmbral(new Date()))
+    }
+    programar()
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') setPhase(scenePhase())
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
   return phase
 }
@@ -1338,21 +1437,9 @@ function SceneSound({ variant, phase }: { variant: number; phase: ScenePhase }) 
 }
 
 // ===================== R17/R41 — MASCOTA «AXI» EL LÉMUR =====================
-const MASCOT_EVENT = 'axiom-mascota'
-const GREET_POOL = [
-  '¡Hola! Soy Axi, tu lémur guía. ¡A saltar con el inglés!',
-  '¡Qué gusto verte! ¿Practicamos algo nuevo hoy?',
-  'Aquí Axi, listo para acompañarte en tu camino.',
-]
-const PARTY_POOL = [
-  '¡Nodo dominado! Así se salta.',
-  '¡Espectacular! Tu camino avanza.',
-  '¡Bravo! El lémur aprueba con saltos.',
-]
-const STREAK_POOL: ((n: number) => string)[] = [
-  n => `¡${n} días de racha! La constancia te mueve la isla.`,
-  n => `¡${n} días seguidos! Cada día saltas más alto.`,
-]
+// Fase IX (§10): evento global para avisar a la mascota. El ánimo, el mensaje
+// y su duración los decide la máquina de estados en src/lib/world/mascot.ts;
+// aquí no queda ninguna regla de animación.
 
 function MascotSVG({ size = 62, mood = 'idle' }: { size?: number; mood?: string }) {
   // R41: SVG de respaldo del LÉMUR (antes cuervo R40) — mismas clases
@@ -1387,6 +1474,35 @@ function MascotSVG({ size = 62, mood = 'idle' }: { size?: number; mood?: string 
         <path d="M28.6 36 q 2.4 1.8 4.8 0" stroke="#3A3F47" strokeWidth="1.1" strokeLinecap="round" />
         <ellipse cx="27" cy="61.5" rx="3.4" ry="2.2" fill="#6E7683" />
         <ellipse cx="35" cy="61.5" rx="3.4" ry="2.2" fill="#6E7683" />
+        {/* Fase IX (§10.4): expresiones faciales — satisfacción, duda y sorpresa.
+            Los parches del color del hocico (#ECECE6) ocultan ojos/boca neutros
+            y la animación la aporta .mascota.mood-* en globals.css. */}
+        {mood === 'happy' && (
+          <g className="mascot-mood">
+            <ellipse cx="31" cy="27.6" rx="10.4" ry="5.6" fill="#ECECE6" />
+            <ellipse cx="31" cy="35.4" rx="6.4" ry="3.5" fill="#ECECE6" />
+            <path d="M20.4 28.4 q 3.8 -4.2 7.6 0" stroke="#2A2D33" strokeWidth="1.6" strokeLinecap="round" />
+            <path d="M34 28.4 q 3.8 -4.2 7.6 0" stroke="#2A2D33" strokeWidth="1.6" strokeLinecap="round" />
+            <path d="M26.2 35 q 4.8 4.6 9.6 0" stroke="#2A2D33" strokeWidth="1.5" strokeLinecap="round" />
+          </g>
+        )}
+        {mood === 'surprise' && (
+          <g className="mascot-mood">
+            <ellipse cx="31" cy="27.6" rx="10.4" ry="5.6" fill="#ECECE6" />
+            <ellipse cx="31" cy="35.4" rx="6.4" ry="3.5" fill="#ECECE6" />
+            <circle cx="24.8" cy="27.4" r="4.2" fill="#FFFFFF" />
+            <circle cx="37.2" cy="27.4" r="4.2" fill="#FFFFFF" />
+            <circle cx="24.8" cy="27.4" r="1.9" fill="#2A2D33" />
+            <circle cx="37.2" cy="27.4" r="1.9" fill="#2A2D33" />
+            <ellipse cx="31" cy="35.8" rx="2.3" ry="2.8" fill="#3A3F47" />
+          </g>
+        )}
+        {mood === 'doubt' && (
+          <g className="mascot-doubt">
+            <path d="M25.6 22 q -1.8 -2 .2 -2.6" stroke="#3A3F47" strokeWidth="1.3" strokeLinecap="round" />
+            <text className="mascot-doubt-mark" x="47.5" y="15" fill="#2A2D33" fontSize="15" fontWeight="800">?</text>
+          </g>
+        )}
       </g>
       {mood === 'party' && (
         <g className="mascot-sparks">
@@ -1400,45 +1516,71 @@ function MascotSVG({ size = 62, mood = 'idle' }: { size?: number; mood?: string 
   )
 }
 
-function Mascota({ streak = 0 }: { streak?: number }) {
-  const [mood, setMood] = useState<'idle' | 'wave' | 'party' | 'cheer'>('idle')
+function Mascota({ streak = 0, reduced = false }: { streak?: number; reduced?: boolean }) {
+  const [mood, setMood] = useState<'idle' | 'wave' | 'party' | 'cheer' | 'happy' | 'doubt' | 'surprise'>('idle')
   const [msg, setMsg] = useState<string | null>(null)
   const [mascotGL] = useState<boolean>(() => typeof window !== 'undefined' && probeWebGL())
   const [svgFallback, setSvgFallback] = useState(false)
   const mascotFail = useCallback(() => setSvgFallback(true), [])
   const timersRef = useRef<number[]>([])
   const clearTimers = () => { timersRef.current.forEach(t => window.clearTimeout(t)); timersRef.current = [] }
-  const show = (m: 'wave' | 'party' | 'cheer', text: string, ms = 5200) => {
+  // Un único planificador por mascota: enfriamientos, prioridades y duración
+  // viven en la máquina de estados (§10.2), no repartidos por la UI.
+  const [sched] = useState(() => new MascotScheduler())
+  const reducedRef = useRef(reduced)
+  // El ref se sincroniza en un efecto: React prohíbe escribir refs al renderizar.
+  useEffect(() => { reducedRef.current = reduced }, [reduced])
+  const show = useCallback((m: 'idle' | 'wave' | 'party' | 'cheer' | 'happy' | 'doubt' | 'surprise', text: string | null, ms: number) => {
     clearTimers()
     setMood(m); setMsg(text)
-    timersRef.current.push(window.setTimeout(() => { setMood('idle'); setMsg(null) }, ms))
-  }
+    if (m !== 'idle' && text !== null) {
+      timersRef.current.push(window.setTimeout(() => { setMood('idle'); setMsg(null) }, ms))
+    }
+  }, [])
+  // Cualquier evento real del producto (nodo completado, racha, isla…)
+  useEffect(() => {
+    const h = (e: Event) => {
+      const d = (e as CustomEvent<MascotEventDetail>).detail || {}
+      const cue = sched.accept(d?.event as MascotEvent, {
+        now: Date.now(),
+        vars: {
+          island: d?.island ?? 'la isla',
+          n: d?.n ?? 0,
+          __reduced: reducedRef.current,
+        },
+      })
+      if (cue) show(cue.mood, d?.msg || cue.message, cue.holdMs)
+    }
+    window.addEventListener(MASCOT_EVENT, h)
+    return () => window.removeEventListener(MASCOT_EVENT, h)
+  }, [show])
   // Saludo al abrir la app (una vez por carga; frase del día)
   useEffect(() => {
-    const day = Math.floor(Date.now() / 86400000)
-    const t = window.setTimeout(() => show('wave', GREET_POOL[day % GREET_POOL.length], 6000), 1100)
+    const t = window.setTimeout(() => {
+      const cue = sched.accept('greeting', { now: Date.now(), vars: { __reduced: reducedRef.current } })
+      if (cue) show(cue.mood, cue.message, cue.holdMs)
+    }, 1100)
     timersRef.current.push(t)
     return clearTimers
-  }, [])
+  }, [show])
   // Ánimo por racha (a partir de 3 días; tras el saludo inicial)
   useEffect(() => {
     if (streak < 3) return
     const t = window.setTimeout(() => {
-      const day = Math.floor(Date.now() / 86400000)
-      show('cheer', STREAK_POOL[day % STREAK_POOL.length](streak), 6200)
+      const cue = sched.accept('streak', { now: Date.now(), vars: { n: streak, __reduced: reducedRef.current } })
+      if (cue) show(cue.mood, cue.message, cue.holdMs)
     }, 7800)
     timersRef.current.push(t)
     return () => window.clearTimeout(t)
-  }, [streak])
-  // Celebraciones globales (nodos completados)
+  }, [streak, show])
+  // Al cambiar la preferencia de movimiento, el ánimo vigente se acorta.
+  // El setState va dentro de un temporizador para no escribirlo sincrónamente
+  // en el cuerpo del efecto (regla react-hooks/set-state-in-effect).
   useEffect(() => {
-    const h = (e: Event) => {
-      const d = (e as CustomEvent).detail || {}
-      show('party', typeof d?.msg === 'string' ? d.msg : PARTY_POOL[0], 5200)
-    }
-    window.addEventListener(MASCOT_EVENT, h)
-    return () => window.removeEventListener(MASCOT_EVENT, h)
-  }, [])
+    clearTimers()
+    const t = window.setTimeout(() => { setMood('idle'); setMsg(null) }, 0)
+    return () => window.clearTimeout(t)
+  }, [reduced, show])
   return (
     <div className={`mascota mood-${mood}`} aria-hidden="true">
       {msg && <div className="mascota-bubble">{msg}</div>}
@@ -1455,61 +1597,6 @@ const ROUTE_STOPS = [
   'Tren · North Yorkshire', 'York · Primer día', 'The Shambles · Trabajo',
   'Hogar · Vecindad', 'Museos · Historia viva', 'York Minster · Meta B1',
 ]
-
-function TravelMap() {
-  const [cards, setCards] = useState<any[] | null>(null)
-  useEffect(() => {
-    fetch('/api/adaptive/plan').then(r => r.json()).then(d => { if (d?.ok) setCards(d.cards || []); else setCards([]) }).catch(() => setCards([]))
-  }, [])
-  const stateFor = (i: number): 'done' | 'current' | 'next' | 'locked' => {
-    const c = cards?.[i]
-    if (!c) return 'locked'
-    if (c.state === 'completed') return 'done'
-    if (c.state === 'in_progress') return 'current'
-    if (c.unlocked) return 'next'
-    return 'locked'
-  }
-  const p = cards && cards.length
-    ? cards.reduce((acc: number, c: any) => acc + (c.state === 'completed' ? 1 : (c.unlocked ? (c.pct || 0) / 100 : 0)), 0) / Math.max(cards.length, 1)
-    : 0
-  const stopsDone = cards ? cards.filter((c: any) => c.state === 'completed').length : 0
-  // R18: estados de las paradas + avance sobre el arco del globo 3D
-  const stopStates = ROUTE_STOPS.map((_, i) => stateFor(i))
-  const lastDone = stopStates.lastIndexOf('done')
-  const curIdx = stopStates.indexOf('current')
-  const arcP = Math.max(0, Math.min(1,
-    curIdx >= 0 ? (curIdx + 0.5) / ROUTE_STOPS.length
-      : lastDone >= 0 ? (lastDone + 1) / ROUTE_STOPS.length
-      : 0))
-  return (
-    <div className="axiom-card p-5 travel-map">
-      <div className="flex items-baseline justify-between gap-3 flex-wrap mb-3">
-        <div>
-          <p className="text-[10px] font-extrabold tracking-[0.16em] uppercase text-[var(--color-muted-navy)]">El viaje de Lupita</p>
-          <h3 className="text-lg font-extrabold text-[var(--color-carbon)] mt-0.5">Tu ruta México → York</h3>
-        </div>
-        <p className="text-xs text-[var(--color-muted-navy)] font-bold">{stopsDone} de 10 paradas · {Math.round(p * 100)}% del trayecto</p>
-      </div>
-      <TravelGlobe progress={arcP} states={stopStates} stopCount={ROUTE_STOPS.length} />
-      <div className="tm-chips" role="list" aria-label={`Paradas del viaje: ${stopsDone} de 10 completadas`}>
-        {ROUTE_STOPS.map((place, i) => {
-          const st = stopStates[i]
-          return (
-            <span key={place} role="listitem" className={`tm-chip ${st}`}>
-              <i style={{ background: st === 'done' ? '#14A085' : st === 'current' ? '#E9A23B' : st === 'next' ? '#FFFFFF' : '#EFEAE2', border: st === 'next' ? '2px solid #14A085' : st === 'locked' ? '2px solid #C9BFB2' : 'none' }} />
-              {i + 1}. {place}
-            </span>
-          )
-        })}
-      </div>
-      <div className="flex items-center gap-4 flex-wrap mt-2">
-        <span className="tm-legend"><i style={{ background: '#14A085' }} /> parada completada</span>
-        <span className="tm-legend"><i style={{ background: '#FFFFFF', border: '3px solid #E9A23B' }} /> parada actual</span>
-        <span className="tm-legend"><i style={{ background: '#EFEAE2', border: '2px solid #C9BFB2' }} /> por venir</span>
-      </div>
-    </div>
-  )
-}
 
 // ===================== R23 — IMPRESIÓN POR DOCUMENTO =====================
 // Cada documento formal (reporte admin, constancia) fija su propia orientación
@@ -1683,13 +1770,27 @@ function ModulePath({ moduleCode, onBack, onSelectModule, onStart, user }: {
   user: User
 }) {
   const mod = getModule(moduleCode)
+  // Estado explicito de la carga: sin el, un 401 o un fallo de red se
+  // confundian con "este modulo no tiene lecciones" y los nodos desaparecian
+  // sin explicacion. 'ok' solo cuando el servidor respondio 200.
   const [moduleData, setModuleData] = useState<{
     moduleCode: string
     topics: any[]
     allModulesStatus: ModuleArchipelagoStatus[]
+    loadState: 'loading' | 'ok' | 'error'
+    loadError: string | null
   } | null>(null)
+  // Si el modulo cambio y ún no llego su respuesta, la isla sigue cargando
+  // (derivado, sin escribir estado dentro del efecto).
   const data = moduleData?.moduleCode === moduleCode ? moduleData : null
-  const loading = !data
+  const loading = !data || data.loadState === 'loading'
+  const loadStateOk = data?.loadState === 'ok'
+  // Solo es "isla vacia de verdad" cuando el servidor respondio 200 sin nodos.
+  const loadFailed = data?.loadState === 'error'
+  const loadError = data?.loadError ?? null
+  // Los nodos se pintan con lo ultimo que si cargo, para que un fallo puntual
+  // no borre la isla debajo del usuario.
+  const visibleTopics = data && (loadStateOk || data.topics.length > 0) ? data.topics : []
   const [certOpen, setCertOpen] = useState(false)
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null)
   const flyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1697,26 +1798,75 @@ function ModulePath({ moduleCode, onBack, onSelectModule, onStart, user }: {
 
   useEffect(() => {
     let cancelled = false
+    // El estado 'loading' se deriva del cambio de moduleCode (ver mas abajo),
+    // no se escribe aqui: escribir estado dentro de un efecto rompe la regla
+    // react-hooks/set-state-in-effect y provoca renders extra.
+    // Tipado explicito: sin el, el catch anyadia una tercera forma a la union y
+    // TypeScript no podia estrecharla para leer 'body'.
+    type CurriculumResult =
+      | { failed: true; status: number; error: string; body?: null }
+      | { failed: false; status: number; error?: null; body: any }
     Promise.all([
-      fetch(`/api/curriculum?module=${moduleCode}`).then(r => r.json()).catch(() => null),
-      fetch('/api/adaptive/plan').then(r => r.json()).catch(() => null),
+      fetch(`/api/curriculum?module=${moduleCode}`)
+        .then(async r => {
+          const body = await r.json().catch(() => null)
+          if (!r.ok) {
+            return {
+              failed: true,
+              status: r.status,
+              error: body?.error || `Error ${r.status}`,
+              body: null,
+            } as CurriculumResult
+          }
+          return { failed: false, status: r.status, error: null, body } as CurriculumResult
+        })
+        .catch((): CurriculumResult => ({
+          failed: true,
+          status: 0,
+          error: 'No se pudo contactar al servidor',
+          body: null,
+        })),
+      fetch('/api/adaptive/plan')
+        .then(async r => {
+          const body = await r.json().catch(() => null)
+          return r.ok ? body : null
+        })
+        .catch(() => null),
     ]).then(([cur, plan]) => {
       if (cancelled) return
-      setModuleData(previous => ({
+      if (cur.failed) {
+        // El curriculum es la fuente de los nodos: si no cargo, NO se inventa
+        // una isla vacia. Se conservan los nodos previos visibles y se avisa.
+        setModuleData(previous => ({
+          moduleCode,
+          topics: previous?.moduleCode === moduleCode ? previous.topics : [],
+          allModulesStatus: Array.isArray(plan?.cards)
+            ? plan.cards
+            : previous?.allModulesStatus ?? [],
+          loadState: 'error',
+          loadError: cur.status === 401
+            ? 'Tu sesion vencio. Vuelve a iniciar sesion para ver los nodos de esta isla.'
+            : cur.error || 'No se pudieron cargar los nodos de esta isla.',
+        }))
+        return
+      }
+      setModuleData({
         moduleCode,
-        topics: cur?.ok ? (cur.topics || []) : [],
-        allModulesStatus: plan?.ok && Array.isArray(plan.cards)
-          ? plan.cards
-          : previous?.allModulesStatus ?? [],
-      }))
+        topics: Array.isArray(cur.body?.topics) ? cur.body.topics : [],
+        allModulesStatus: Array.isArray(plan?.cards) ? plan.cards : [],
+        loadState: 'ok',
+        loadError: null,
+      })
     })
     return () => { cancelled = true }
   }, [moduleCode])
 
   if (!mod) return null
-  if (loading) return <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-[#14A085]" /></div>
+  if (!data) return <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-[#14A085]" /></div>
 
-  const topics = data.topics
+  // Con loadState 'error' se entra aqui a proposito: la isla se pinta con los
+  // nodos que siguen en memoria y el HUD explica que la recarga fallo.
+  const topics = visibleTopics
   const allModulesStatus = data.allModulesStatus
   const sorted = [...(topics || [])].sort((a: any, b: any) => (a.order || 0) - (b.order || 0))
   const isFinal = (t: any) => t.order === 99
@@ -1789,7 +1939,26 @@ function ModulePath({ moduleCode, onBack, onSelectModule, onStart, user }: {
         onOpenCert={() => setCertOpen(true)}
         onNodeSelect={requestSelect}
         onSelectModule={onSelectModule}
-        hud={<PathHud nodes={nodes} finalNode={finalNode} />}
+        hud={
+          // 1) Fallo de carga: se conserva lo ultimo valido y se dice la causa.
+          loadFailed
+            ? <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10 max-w-md rounded-2xl border-2 border-[#2D2A26] bg-[#FAF3E7]/95 px-4 py-3 text-center shadow-[0_4px_0_#2D2A26]">
+                <p className="text-sm font-extrabold text-[#2D2A26]">No se pudieron actualizar los nodos</p>
+                <p className="mt-1 text-xs font-semibold text-[var(--color-muted-navy)]">
+                  {loadError || 'Intenta de nuevo en unos segundos.'}
+                  {topics.length > 0 && ' Mientras tanto se muestran los últimos nodos cargados.'}
+                </p>
+              </div>
+            // 2) Vacio real: el servidor respondio 200 y este modulo no tiene nodos.
+            : loadStateOk && lessons.length === 0
+            ? <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10 max-w-md rounded-2xl border-2 border-[#2D2A26] bg-[#FAF3E7]/95 px-4 py-3 text-center shadow-[0_4px_0_#2D2A26]">
+                <p className="text-sm font-extrabold text-[#2D2A26]">Este módulo aún no tiene lecciones publicadas</p>
+                <p className="mt-1 text-xs font-semibold text-[var(--color-muted-navy)]">
+                  Vuelve al mundo con el botón «Mundo» o continúa con el módulo anterior: en cuanto se publiquen las lecciones aparecerán sus nodos aquí.
+                </p>
+              </div>
+            : <PathHud nodes={nodes} finalNode={finalNode} />
+        }
       />
       {certOpen && mod && <CertificateOverlay user={user} mod={mod} onClose={() => setCertOpen(false)} />}
     </>
@@ -2342,6 +2511,11 @@ function ExerciseView({ exercise, onAnswered, onAdvance, isLast }: {
     setAnswered(true)
     setLastOk(ok)
     onAnswered(ok)
+    // Fase IX (§10.1): Axi reacciona a la respuesta real del ejercicio.
+    // La máquina decide mood y mensaje; aquí sólo se informa el hecho.
+    window.dispatchEvent(new CustomEvent(MASCOT_EVENT, {
+      detail: { event: ok ? 'answer-correct' : 'answer-wrong' },
+    }))
   }
 
   return (
@@ -2914,8 +3088,6 @@ function MetricsTab({ profile }: { profile: Profile | null }) {
         )
       })()}
 
-      {/* R17: mapa del viaje México → York */}
-      <TravelMap />
 
       {/* Resumen general */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -3912,6 +4084,9 @@ function AdminTab({ user }: { user: User }) {
           )}
         </div>
       )}
+
+      {/* Usuarios y roles: altas con rol (ADMIN y COORDINADOR) + listado de roles */}
+      <AdminUsersView actorRoles={user.roles} />
 
       {/* R28 — documentos emitidos con folio + revocación (sólo ADMIN) */}
       <IssuedDocsSection />

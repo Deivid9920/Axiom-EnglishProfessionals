@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requirePermission } from '@/lib/auth'
-import { getEffectivePlan } from '@/lib/billing'
+import { checkFeatureAccess, getEffectivePlan } from '@/lib/billing'
 import { audit } from '@/lib/observability'
 
 // R20 — Estudio Premium: biblioteca de borradores (redacción / entrevistas / reuniones)
+
+async function checkStudioAccess(userId: string) {
+  return checkFeatureAccess(userId, 'professionalStudioEnabled')
+}
 
 const createSchema = z.object({
   kind: z.enum(['writing', 'interview', 'meeting']),
@@ -33,6 +37,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: authCheck.message }, { status: authCheck.status })
   }
   const { ctx } = authCheck
+  const access = await checkStudioAccess(ctx.userId)
+  if (!access.allowed) {
+    return NextResponse.json({ error: access.reason }, { status: 403 })
+  }
+
   const url = new URL(req.url)
   const kind = url.searchParams.get('kind')
   const id = url.searchParams.get('id')
@@ -64,6 +73,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: authCheck.message }, { status: authCheck.status })
   }
   const { ctx } = authCheck
+  const access = await checkStudioAccess(ctx.userId)
+  if (!access.allowed) {
+    return NextResponse.json({ error: access.reason }, { status: 403 })
+  }
 
   let body: unknown
   try {
@@ -120,6 +133,11 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: authCheck.message }, { status: authCheck.status })
   }
   const { ctx } = authCheck
+  const access = await checkStudioAccess(ctx.userId)
+  if (!access.allowed) {
+    return NextResponse.json({ error: access.reason }, { status: 403 })
+  }
+
   const id = new URL(req.url).searchParams.get('id')
   if (!id) {
     return NextResponse.json({ error: 'Falta id' }, { status: 400 })
