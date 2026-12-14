@@ -12,6 +12,7 @@
 
 import { db } from '@/lib/db'
 import { logger, audit } from '@/lib/observability'
+import { freezeProForInstitution } from '@/lib/memberships'
 
 export type LicenseStatus = 'available' | 'assigned' | 'suspended' | 'released' | 'expired'
 export type EnrollmentStatus = 'pending' | 'approved' | 'rejected' | 'canceled' | 'expired'
@@ -158,6 +159,17 @@ export async function createEnrollmentRequest(opts: {
 }
 
 /**
+ * Distingue un rechazo de dominio de un fallo transitorio del motor.
+ *
+ * Solo los primeros cancelan la solicitud de matricula: un fallo transitorio
+ * (SQLITE_BUSY, timeout de red, reinicio del motor) debe dejar la solicitud
+ * pendiente para poder reintentarse sin perder una matricula legitima.
+ */
+export function isDomainRejection(reason: string): boolean {
+  return reason === 'NO_SEATS' || reason === 'ALREADY_LICENSED' || reason === 'GROUP_FOREIGN'
+}
+
+/**
  * Aprueba una solicitud y asigna la plaza de forma atómica.
  *
  * La comprobación de cupo se hace dentro de la transacción y se vuelve a
@@ -237,6 +249,16 @@ export async function approveEnrollmentRequest(opts: {
       return license.id
     })
 
+    // Regla 4.1: el acceso institucional congela la suscripción Individual Pro
+    // conservando el tiempo restante (documento 4.1 y 5.2). Se ejecuta fuera de la
+    // transaccion: usa el cliente general y anidarlo dentro del bloque provoca
+    // interbloqueo en SQLite.
+    await freezeProForInstitution({
+      actorId: opts.actorId,
+      userId: request.studentId,
+      institutionId: opts.actorInstitutionId,
+    })
+
     await audit('enrollment.approved', {
       userId: opts.actorId,
       resourceType: 'student_license',
@@ -249,15 +271,21 @@ export async function approveEnrollmentRequest(opts: {
     return { ok: true, licenseId }
   } catch (e) {
     const reason = (e as Error).message
-    await db.enrollmentRequest.update({
-      where: { id: request.id },
-      data: {
-        status: 'rejected',
-        decidedAt: new Date(),
-        decidedById: opts.actorId,
-        decisionNote: reason === 'NO_SEATS' ? 'Sin plazas disponibles' : reason,
-      },
-    })
+    // Solo los rechazos de dominio cancelan la solicitud. Un fallo transitorio
+    // (SQLITE_BUSY, timeout de red) deja la solicitud pendiente para reintentar;
+    // marcarla como rechazada perdia una matrícula legítima sin decisión
+    // humana: la nota además era el mensaje técnico crudo, no una razón.
+    if (isDomainRejection(reason)) {
+      await db.enrollmentRequest.update({
+        where: { id: request.id },
+        data: {
+          status: 'rejected',
+          decidedAt: new Date(),
+          decidedById: opts.actorId,
+          decisionNote: reason === 'NO_SEATS' ? 'Sin plazas disponibles' : reason,
+        },
+      })
+    }
     logger.warn('enrollment.approval_failed', {
       request_id: request.id, reason, actor_id: opts.actorId,
     })
@@ -464,6 +492,32 @@ export async function decideLeaveByTeacher(opts: {
   const request = await db.leaveRequest.findUnique({ where: { id: opts.requestId } })
   if (!request) return { ok: false, error: 'Solicitud no encontrada' }
   if (request.status !== 'pending') return { ok: false, error: 'La solicitud ya fue resuelta' }
+
+  // Paso docente: solo el docente asignado al grupo decide. Sin esta comprobacion
+  // cualquier cuenta con groups.read podia autorizar o rechazar solicitudes de
+  // otros grupos e incluso de otra institucion conociendo el identificador.
+  const miembro = await db.groupMember.findUnique({
+    where: { groupId_userId: { groupId: request.groupId, userId: opts.actorId } },
+    select: { roleInGroup: true },
+  })
+  if (!miembro || miembro.roleInGroup !== 'maestro') {
+    await audit('leave.teacher_denied', {
+      userId: opts.actorId,
+      resourceType: 'leave_request',
+      resourceId: request.id,
+      metadata: { reason: 'not_group_teacher' },
+    })
+    return { ok: false, error: 'Sólo el docente del grupo decide esta solicitud' }
+  }
+  if (request.institutionId !== (await getInstitutionOf(opts.actorId))) {
+    await audit('leave.teacher_denied', {
+      userId: opts.actorId,
+      resourceType: 'leave_request',
+      resourceId: request.id,
+      metadata: { reason: 'institution_mismatch' },
+    })
+    return { ok: false, error: 'La solicitud pertenece a otra institución' }
+  }
 
   await db.leaveRequest.update({
     where: { id: request.id },

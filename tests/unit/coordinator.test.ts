@@ -18,23 +18,25 @@ async function seedFixture() {
   }
   const passwordHash = await hashPassword('axiom12345')
 
-  async function makeUser(email: string, name: string, roleNames: string[], controlNumber?: string, cefr = 'A2') {
+  async function makeUser(email: string, name: string, roleNames: string[], controlNumber?: string, cefr = 'A2', institutionId?: string) {
     return prisma.user.create({
       data: {
-        email, name, passwordHash, controlNumber,
+        email, name, passwordHash, controlNumber, institutionId,
         profile: { create: { cefrCurrent: cefr, cefrInitial: cefr } },
         ...(roleNames.length ? { userRoles: { create: roleNames.map(r => ({ role: { connect: { name: r } } })) } } : {}),
       },
     })
   }
 
-  const coordinator = await makeUser('coord@t.mx', 'Coord T', ['STUDENT', 'COORDINADOR'])
-  const maestro = await makeUser('maestro@t.mx', 'Maestro T', ['STUDENT', 'MAESTRO'], undefined, 'C1')
-  const alumno = await makeUser('alumno@t.mx', 'Alumno T', ['STUDENT'], 'AX-T-001')
-  const other = await makeUser('other@t.mx', 'Other T', ['STUDENT'])
   const inst = await prisma.institution.create({
     data: { name: 'Inst Test', verificationCode: 'AX-T-INST', status: 'VERIFIED', verifiedAt: new Date() },
   })
+  // El coordinador y el maestro pertenecen a la institucion: sin esa afiliacion la
+  // guarda de aislamiento rechazaria con razon cualquier grupo creado sobre ella.
+  const coordinator = await makeUser('coord@t.mx', 'Coord T', ['STUDENT', 'COORDINADOR'], undefined, 'A2', inst.id)
+  const maestro = await makeUser('maestro@t.mx', 'Maestro T', ['STUDENT', 'MAESTRO'], undefined, 'C1', inst.id)
+  const alumno = await makeUser('alumno@t.mx', 'Alumno T', ['STUDENT'], 'AX-T-001', 'A2', inst.id)
+  const other = await makeUser('other@t.mx', 'Other T', ['STUDENT'], undefined, 'A2', inst.id)
   return { coordinatorId: coordinator.id, maestroId: maestro.id, alumnoId: alumno.id, otherId: other.id, institutionId: inst.id }
 }
 
@@ -579,13 +581,15 @@ describe('afiliacion institucional del alta (documento rector 3.2 / 3.6)', () =>
       data: { name: 'Institucion Ajena', verificationCode: 'AX-T-OTRA', status: 'VERIFIED', verifiedAt: new Date() },
     })
 
+    // La afiliacion debe existir antes de crear: la guarda de aislamiento rechaza
+    // un grupo sobre una institucion que no pertenece al actor.
+    await prisma.user.update({ where: { id: f.coordinatorId }, data: { institutionId: f.institutionId } })
+    await prisma.user.update({ where: { id: f.otherId }, data: { institutionId: otherInst.id } })
+
     const mine = await createGroup({ coordinatorId: f.coordinatorId, name: 'Grupo Propio', institutionId: f.institutionId })
     if (!mine.ok) throw new Error('setup falló')
     const foreign = await createGroup({ coordinatorId: f.otherId, name: 'Grupo Ajeno', institutionId: otherInst.id })
     if (!foreign.ok) throw new Error('setup falló')
-
-    await prisma.user.update({ where: { id: f.coordinatorId }, data: { institutionId: f.institutionId } })
-    await prisma.user.update({ where: { id: f.otherId }, data: { institutionId: otherInst.id } })
 
     // El listado sigue siendo por ownership (coordinador creador). El aislamiento
     // institucional se comprueba en las operaciones que multiplican acceso: un

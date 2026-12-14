@@ -289,6 +289,24 @@ async function addMemberCore(opts: {
   const user = await db.user.findUnique({ where: { email } })
   if (!user) return { ok: false, status: 'error', error: `No existe una cuenta con el correo ${email}` }
 
+  // Aislamiento institucional: en un grupo institucional la cuenta anadida debe
+  // pertenecer a esa misma institucion. Sin esta comprobacion un coordinador podia
+  // sumar a su grupo cuentas de otra institucion, que pasarian a leer las metricas
+  // y el progreso del grupo. Un grupo sin institucion es personal del coordinador y
+  // acepta cualquier cuenta.
+  const grupo = await db.group.findUnique({
+    where: { id: opts.groupId },
+    select: { institutionId: true },
+  })
+  if (!grupo) return { ok: false, status: 'error', error: 'Grupo no encontrado' }
+  if (grupo.institutionId !== null && grupo.institutionId !== (user.institutionId ?? null)) {
+    return {
+      ok: false,
+      status: 'error',
+      error: 'La cuenta no pertenece a la institucion de este grupo',
+    }
+  }
+
   // Límite defensivo: 200 miembros por grupo
   const count = await db.groupMember.count({ where: { groupId: opts.groupId } })
   if (count >= 200) {
@@ -397,15 +415,40 @@ export async function createGroup(opts: {
   coordinatorId: string
   name: string
   institutionId?: string | null
+  actorRoles?: Role[]
 }): Promise<{ ok: true; groupId: string } | { ok: false; error: string }> {
   const name = opts.name.trim()
   if (name.length < 2 || name.length > 80) {
     return { ok: false, error: 'El nombre del grupo debe tener entre 2 y 80 caracteres' }
   }
 
+  // La institución debe pertenecer al actor: en caso contrario un coordinador
+  // podría crear grupos en una institución ajena sólo conociendo su
+  // identificador (acceso horizontal). El administrador sin afiliación actúa
+  // sobre cualquier institución verificada.
   if (opts.institutionId) {
-    const inst = await db.institution.findUnique({ where: { id: opts.institutionId } })
+    const inst = await db.institution.findUnique({
+      where: { id: opts.institutionId },
+      select: { status: true },
+    })
     if (!inst) return { ok: false, error: 'Institución no encontrada' }
+    if (inst.status !== 'VERIFIED') {
+      return { ok: false, error: 'La institución aún no está verificada' }
+    }
+    if (!opts.actorRoles?.includes('ADMIN')) {
+      const afiliacion = await db.user.findUnique({
+        where: { id: opts.coordinatorId },
+        select: { institutionId: true },
+      })
+      if (afiliacion?.institutionId !== opts.institutionId) {
+        await audit('groups.create_denied', {
+          userId: opts.coordinatorId,
+          resourceType: 'group',
+          resourceId: opts.institutionId,
+        })
+        return { ok: false, error: 'La institución no corresponde a tu cuenta' }
+      }
+    }
   }
 
   // Límite defensivo: 40 grupos por coordinador
@@ -426,7 +469,7 @@ export async function createGroup(opts: {
     userId: opts.coordinatorId,
     resourceType: 'group',
     resourceId: group.id,
-    metadata: { name },
+    metadata: { name, institutionId: opts.institutionId ?? null },
   })
   logger.info('groups.created', { group_id: group.id, coordinator_id: opts.coordinatorId })
 

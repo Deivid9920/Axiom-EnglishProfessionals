@@ -59,6 +59,14 @@ async function seed(opts: { seats?: number; staffSeats?: number } = {}) {
     data: { name: 'Grupo B', coordinatorId: coordinator.id, institutionId: institution.id },
   })
 
+  // El docente es miembro de ambos grupos: el paso docente de la baja solo puede
+  // ejercerlo quien participa como docente en el grupo de la solicitud.
+  for (const g of [groupA, groupB]) {
+    await prisma.groupMember.create({
+      data: { groupId: g.id, userId: teacher.id, roleInGroup: 'maestro' },
+    })
+  }
+
   return { coordinator, teacher, student1, student2, student3, institution, groupA, groupB }
 }
 

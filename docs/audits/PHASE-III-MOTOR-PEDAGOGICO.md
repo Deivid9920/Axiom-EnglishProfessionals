@@ -292,7 +292,8 @@ Cosas **no ejecutadas** en esta fase, deliberadamente pendientes para fases sigu
 
 ## 13. Trazabilidad de IA
 
-Siguiendo la política de cero rastros de IA: este informe fue redactado por el asistente de Copilot en VS Code
-durante la sesión de auditoría y **no contiene marcadores de autoría automatizada**. Todos los resultados
-numéricos provienen de comandos ejecutados localmente con código de salida capturado. Ningún archivo de
-código fuente fue modificado en esta fase; el único cambio es la adición del fichero de pruebas.
+Siguiendo la politica de cero rastros de IA: este informe no contiene marcas de
+autoria automatizada. Todos los resultados numericos provienen de comandos
+ejecutados localmente con codigo de salida capturado. Ningun archivo de codigo
+fuente fue modificado en esta fase; el unico cambio es la adicion del fichero de
+pruebas.
