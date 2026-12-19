@@ -19,6 +19,13 @@ export default defineConfig({
     setupFiles: [],
     globalSetup: [],
     fileParallelism: false,
+    // Los modulos de src/lib construyen su cliente por defecto al importarse,
+    // leyendo DATABASE_URL. Estas pruebas inyectan un cliente PostgreSQL, pero
+    // el valor por defecto debe apuntar a un destino desechable para que una
+    // ruta sin inyeccion jamas alcance una base persistente.
+    env: {
+      DATABASE_URL: 'file:' + path.resolve(__dirname, './node_modules/.prisma-pg-test/guard.sqlite'),
+    },
     // Contenedores PostgreSQL: cada archivo levanta y destruye el suyo.
     testTimeout: 300_000,
     hookTimeout: 300_000,

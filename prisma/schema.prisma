@@ -48,6 +48,7 @@ model User {
   practiceSessions      PracticeSession[]
   premiumDrafts         PremiumDraft[]
   emailLogs             EmailLog[]
+  operacionesRemotas    OperacionRemota[]
 
   // R25 — coordinación: número de control escolar y membresías
   controlNumber         String?   @unique
@@ -168,6 +169,58 @@ model UserRole {
   @@index([roleId])
 }
 
+// 2.6 COLA DE SUSPENSION REMOTA (regla 4.1)
+//
+// La congelacion local y la pausa en el proveedor son dos operaciones
+// distintas. La local confirma dentro de la transaccion que crea la licencia;
+// la remota no puede ir dentro sin someter el alta institucional a un servicio
+// externo que puede fallar por causas ajenas al estudiante. Sin una cola
+// persistente, el resultado de esa llamada vivia solo en memoria: si fallaba,
+// la suscripcion quedaba congelada localmente pero seguia autorizada en
+// Mercado Pago, con el mandato de cobro vigente.
+//
+// La fila se escribe DENTRO de la transaccion local, de modo que no puede
+// existir una congelacion confirmada sin su operacion remota ni una operacion
+// remota huerfana de congelacion. El worker la ejecuta despues con reintentos.
+model OperacionRemota {
+  id             String   @id @default(cuid())
+  proveedor      String   @default("mercado_pago") // mercado_pago | ...
+  // Identificador de la suscripcion EN EL PROVEEDOR (preapproval id), no el id
+  // local: es el dato que la operacion remota necesita.
+  referenciaRemota String
+  operacion       String // pausar | reactivar
+  estado          String @default("pendiente") // pendiente | procesando | aplicada | omitida | fallida
+
+  // Reintentos con backoff acotado. `intentos` cuenta los fallidos, de modo que
+  // el calendario es determinista y reproducible.
+  intentos    Int       @default(0)
+  nextRetryAt DateTime?
+
+  // Sello del worker que reclamo la fila. Si un proceso muere entre el reclamo
+  // y la escritura final, la fila queda 'procesando' con claimedAt vencido y se
+  // vuelve a reclamar: la operacion no se pierde ni se duplica.
+  claimedAt DateTime?
+
+  // Resultado real de la ultima ejecucion. `ultimoError` solo guarda el mensaje
+  // del proveedor o de red; nunca el token de acceso.
+  ultimoError  String?
+  estadoRemoto String?
+  processedAt  DateTime?
+
+  // Contexto de auditoria: sobre quien y que suscripcion actua la operacion.
+  userId         String?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  subscriptionId String?
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([estado, nextRetryAt])
+  @@index([referenciaRemota, operacion, estado])
+  @@index([userId])
+}
+
 // 3. USER PROFILE
 
 model UserProfile {
@@ -270,7 +323,7 @@ model Subscription {
   planId String
   plan   Plan   @relation(fields: [planId], references: [id])
 
-  status             String   @default("active") // active | past_due | canceled | trialing
+  status             String   @default("active") // active | past_due | canceled | trialing | frozen
   cadence            String   @default("monthly") // monthly | annual
   currentPeriodStart DateTime
   currentPeriodEnd   DateTime
@@ -280,6 +333,15 @@ model Subscription {
   mercadoPagoSubscriptionId String? // MP subscription external ID
   mercadoPagoCustomerId     String?
 
+  // Congelacion por afiliacion institucional (regla 4.1): la suscripcion
+  // deja de cobrarse sin perder el periodo restante; frozenRemainingDays
+  // conserva los dias a restaurar y frozenOriginalEnd deja constancia del
+  // fin original. Mientras status sea 'frozen' el ciclo la omite.
+  frozenAt           DateTime?
+  frozenRemainingDays Int?
+  frozenOriginalEnd  DateTime?
+  frozenAutoRenew    Boolean?
+
   // R31-b — dunning: reintento de cobros fallidos con backoff
   renewalRetryCount Int      @default(0) // intentos de cobro fallidos consecutivos
   nextRetryAt       DateTime? // próximo reintento programado (null = sin reintento pendiente)
@@ -287,7 +349,8 @@ model Subscription {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  payments Payment[]
+  payments            Payment[]
+  operacionesRemotas  OperacionRemota[]
 
   @@index([userId])
   @@index([status])
@@ -358,6 +421,10 @@ model StudentLicense {
   @@index([institutionId, status])
   @@index([studentId])
   @@index([currentGroupId])
+  @@index([institutionId, studentId, status])
+  // Regla 10: un alumno no mantiene dos licencias asignadas a la vez en la misma
+  // institucion. La restricion parcial equivalente la instala la migracion por
+  // motor, porque Prisma 6 no representa indices parciales.
 }
 
 // Solicitud de incorporacion a la institucion. No consume licencia mientras
@@ -383,6 +450,10 @@ model EnrollmentRequest {
 
   @@index([institutionId, status])
   @@index([studentId, status])
+  @@index([institutionId, studentId, status])
+  // Regla 11: el historial se conserva y un alumno puede volver a solicitar tras
+  // un rechazo o cancelacion; solo se prohibe duplicar 'pending'. La restricion
+  // parcial la instala la migracion por motor.
 }
 
 // Solicitud de baja de un grupo. La autorizacion del maestro y la decision
@@ -447,6 +518,7 @@ model UserMembership {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  @@index([userId, isActive, kind])
   @@index([userId, isActive])
   @@index([kind, status])
 }

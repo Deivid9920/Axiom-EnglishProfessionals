@@ -177,8 +177,16 @@ class Tracer {
 
 export const tracer = new Tracer()
 
-import { db } from '@/lib/db'
+import { db, type DbCliente } from '@/lib/db'
 
+/**
+ * Registra una accion sensible en `AuditLog`.
+ *
+ * `cliente` permite que una operacion ejecutada sobre un cliente inyectado deje
+ * su rastro en esa misma base. Sin el, la auditoria de una prueba de integracion
+ * se escribiria en la conexion por defecto, que no es la que participo en la
+ * operacion.
+ */
 export async function audit(
   action: string,
   ctx: {
@@ -189,10 +197,11 @@ export async function audit(
     userAgent?: string
     requestId?: string
     metadata?: Record<string, unknown>
-  }
+  },
+  cliente: DbCliente = db,
 ) {
   try {
-    await db.auditLog.create({
+    await cliente.auditLog.create({
       data: {
         userId: ctx.userId || null,
         action,

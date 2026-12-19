@@ -71,6 +71,19 @@ try {
     stdio: 'inherit',
   })
 
+    // El esquema se aplica con db push, que ignora prisma/migrations: las
+    // restricciones parciales se instalan aparte y se verifica su presencia,
+    // para que el entorno PostgreSQL aplique las mismas reglas comerciales.
+    execFileSync(
+      'bun',
+      [
+        'run', 'scripts/aplicar-restricciones-parciales.ts',
+        '--cliente', join(clientOutput, 'index.js'),
+        '--url', databaseUrl,
+      ],
+      { cwd: ROOT, env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: 'inherit' }
+    )
+
   console.log(`Esquema aplicado. Cliente en ${clientOutput}`)
 } catch (error) {
   console.error('Error aplicando el esquema:', error instanceof Error ? error.message : error)

@@ -22,6 +22,20 @@ export default function globalSetup() {
     env,
     stdio: 'inherit',
   })
+
+  // db push ignora prisma/migrations: las restricciones parciales de integridad
+  // se instalan aparte para que el entorno SQLite aplique las mismas reglas
+  // comerciales que PostgreSQL.
+  execFileSync(
+    'bun',
+    [
+      'run', 'scripts/aplicar-restricciones-parciales.ts',
+      '--cliente', '@prisma/client',
+      '--url', database.databaseUrl,
+    ],
+    { cwd: process.cwd(), env, stdio: 'inherit' }
+  )
+
   execFileSync('bun', ['run', 'scripts/seed.ts'], {
     cwd: process.cwd(),
     env,

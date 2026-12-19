@@ -121,11 +121,13 @@
     "@vitest/coverage-v8": "^4.1.12",
     "bun-types": "^1.3.4",
     "docx": "^9.16.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "^16.5.0",
     "k6": "^0.0.0",
     "tailwindcss": "^4",
     "testcontainers": "^12.2.2",
+    "tsx": "^4.23.16",
     "tw-animate-css": "^1.3.5",
     "typescript": "^5",
     "vitest": "^4.1.12"

@@ -70,6 +70,214 @@ async function seed(opts: { seats?: number; staffSeats?: number } = {}) {
   return { coordinator, teacher, student1, student2, student3, institution, groupA, groupB }
 }
 
+// Fase 4 ? invariantes de congelacion, restauracion y su operacion remota.
+// Estas pruebas cubren las propiedades que el flujo de negocios exige y que no
+// estaban verificadas: idempotencia de ambos pasos, concurrencia real de la
+// liberacion y atomicidad entre reactivacion local y cola remota.
+describe('Fase 4: invariantes de congelacion y restauracion', () => {
+  test('congelar dos veces no duplica la congelacion ni la operacion remota', async () => {
+    const fx = await seed()
+    const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })
+    await prisma.subscription.create({
+      data: {
+        userId: fx.student1.id,
+        planId: pro.id,
+        status: 'active',
+        cadence: 'monthly',
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: new Date(Date.now() + 45 * 86400000),
+        mercadoPagoSubscriptionId: 'mp-congelar-idempotente',
+      },
+    })
+
+    const primera = await freezeProForInstitution({
+      actorId: fx.coordinator.id, userId: fx.student1.id, institutionId: fx.institution.id,
+    })
+    expect(primera.ok).toBe(true)
+
+    // La segunda llamada es un rechazo de dominio, no una segunda congelacion:
+    // el usuario ya tiene acceso institucional activo.
+    const segunda = await freezeProForInstitution({
+      actorId: fx.coordinator.id, userId: fx.student1.id, institutionId: fx.institution.id,
+    })
+    expect(segunda.ok).toBe(false)
+
+    const membresias = await prisma.userMembership.count({
+      where: { userId: fx.student1.id, isActive: true, kind: 'institutional' },
+    })
+    expect(membresias).toBe(1)
+
+    // Exactamente una operacion remota encolada: la restriccion parcial del
+    // esquema rechazaria una segunda, pero aqui se comprueba que el flujo no la
+    // intenta siquiera.
+    const operaciones = await prisma.operacionRemota.count({
+      where: { referenciaRemota: 'mp-congelar-idempotente', estado: 'pendiente' },
+    })
+    expect(operaciones).toBe(1)
+  })
+
+  test('liberar dos veces no reactiva dos veces ni reanuda dos veces el cobro', async () => {
+    const fx = await seed()
+    const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })
+    await prisma.subscription.create({
+      data: {
+        userId: fx.student1.id,
+        planId: pro.id,
+        status: 'active',
+        cadence: 'monthly',
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: new Date(Date.now() + 45 * 86400000),
+        mercadoPagoSubscriptionId: 'mp-liberar-idempotente',
+      },
+    })
+
+    await freezeProForInstitution({
+      actorId: fx.coordinator.id, userId: fx.student1.id, institutionId: fx.institution.id,
+    })
+    const primera = await releaseInstitutionMembership({
+      actorId: fx.coordinator.id, userId: fx.student1.id,
+    })
+    expect(primera.ok).toBe(true)
+    if (!primera.ok) return
+    expect(primera.reactivated).toBe(true)
+
+    const segunda = await releaseInstitutionMembership({
+      actorId: fx.coordinator.id, userId: fx.student1.id,
+    })
+    expect(segunda.ok).toBe(false)
+
+    const activas = await prisma.userMembership.count({
+      where: { userId: fx.student1.id, isActive: true, kind: 'commercial' },
+    })
+    expect(activas).toBe(1)
+  })
+
+  test('dos liberaciones concurrentes reactivan una sola vez', async () => {
+    const fx = await seed()
+    const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })
+    await prisma.subscription.create({
+      data: {
+        userId: fx.student1.id,
+        planId: pro.id,
+        status: 'active',
+        cadence: 'monthly',
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: new Date(Date.now() + 45 * 86400000),
+        mercadoPagoSubscriptionId: 'mp-liberar-concurrente',
+      },
+    })
+
+    await freezeProForInstitution({
+      actorId: fx.coordinator.id, userId: fx.student1.id, institutionId: fx.institution.id,
+    })
+
+    // Ambas leen la misma membresia activa. La transicion condicionada al
+    // estado activo (isActive: true) debe dejar que solo una escriba.
+    const [a, b] = await Promise.all([
+      releaseInstitutionMembership({ actorId: fx.coordinator.id, userId: fx.student1.id }),
+      releaseInstitutionMembership({ actorId: fx.coordinator.id, userId: fx.student1.id }),
+    ])
+
+    const exitosas = [a, b].filter(r => r.ok).length
+    expect(exitosas).toBe(1)
+
+    const comerciales = await prisma.userMembership.count({
+      where: { userId: fx.student1.id, isActive: true, kind: 'commercial' },
+    })
+    expect(comerciales).toBe(1)
+
+    const reactivaciones = await prisma.operacionRemota.count({
+      where: { referenciaRemota: 'mp-liberar-concurrente', operacion: 'reactivar' },
+    })
+    expect(reactivaciones).toBe(1)
+  })
+
+  test('la reactivacion local y su operacion remota confirman juntas', async () => {
+    const fx = await seed()
+    const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })
+    await prisma.subscription.create({
+      data: {
+        userId: fx.student1.id,
+        planId: pro.id,
+        status: 'active',
+        cadence: 'monthly',
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: new Date(Date.now() + 45 * 86400000),
+        mercadoPagoSubscriptionId: 'mp-liberar-atomica',
+      },
+    })
+
+    await freezeProForInstitution({
+      actorId: fx.coordinator.id, userId: fx.student1.id, institutionId: fx.institution.id,
+    })
+    const res = await releaseInstitutionMembership({
+      actorId: fx.coordinator.id, userId: fx.student1.id,
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+
+    // El resultado declara la operacion remota como pendiente: noafirma una
+    // reanudacion que el proveedor todavia no confirmo.
+    expect(res.operacionRemotaId).not.toBeNull()
+    expect(res.reanudacionRemotaEstado).toBe('pendiente')
+
+    const operacion = await prisma.operacionRemota.findUniqueOrThrow({
+      where: { id: res.operacionRemotaId! },
+    })
+    expect(operacion.operacion).toBe('reactivar')
+    expect(operacion.estado).toBe('pendiente')
+    expect(operacion.referenciaRemota).toBe('mp-liberar-atomica')
+
+    // La suscripcion ya quedo reactivada localmente: las dos mitades avanzan
+    // juntas en la misma transaccion.
+    const sub = await prisma.subscription.findFirstOrThrow({
+      where: { userId: fx.student1.id },
+    })
+    expect(sub.status).toBe('active')
+    expect(sub.frozenRemainingDays).toBeNull()
+  })
+
+  test('congelar y liberar deja la suscripcion en el estado exacto previo', async () => {
+    const fx = await seed()
+    const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })
+    const finOriginal = new Date(Date.now() + 45 * 86400000)
+    const sub = await prisma.subscription.create({
+      data: {
+        userId: fx.student1.id,
+        planId: pro.id,
+        status: 'active',
+        cadence: 'monthly',
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: finOriginal,
+        autoRenew: false,
+        mercadoPagoSubscriptionId: 'mp-conservacion',
+      },
+    })
+
+    await freezeProForInstitution({
+      actorId: fx.coordinator.id, userId: fx.student1.id, institutionId: fx.institution.id,
+    })
+    // Durante la afiliacion el cobro automatico se desactiva y el periodo se
+    // recorta a los dias restantes: asi el ciclo interno no lo cobra.
+    const congelada = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })
+    expect(congelada.status).toBe('frozen')
+    expect(congelada.autoRenew).toBe(false)
+    expect(congelada.frozenRemainingDays).toBe(45)
+    expect(congelada.frozenOriginalEnd?.getTime()).toBe(finOriginal.getTime())
+
+    await releaseInstitutionMembership({ actorId: fx.coordinator.id, userId: fx.student1.id })
+
+    // La preferencia previa se restaura exactamente: un autoRenew desactivado
+    // por el usuario no debe volver activado sin su consentimiento.
+    const restaurada = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })
+    expect(restaurada.status).toBe('active')
+    expect(restaurada.autoRenew).toBe(false)
+    expect(restaurada.frozenAt).toBeNull()
+    expect(restaurada.frozenRemainingDays).toBeNull()
+    expect(restaurada.frozenAutoRenew).toBeNull()
+  })
+})
+
 describe('Fase 5: licencias y plazas', () => {
   test('una solicitud pendiente no consume licencia', async () => {
     const fx = await seed({ seats: 2 })
@@ -357,10 +565,14 @@ describe('Fase 6: prioridad institucional sobre Individual Pro', () => {
     })
     expect(res.ok).toBe(true)
 
-    // La suscripción NO se eliminó ni canceló.
+    // La suscripción NO se eliminó ni canceló: queda congelada y conserva
+    // el periodo restante en frozenRemainingDays en lugar de currentPeriodEnd,
+    // para que el ciclo de renovación no la intente cobrar durante la
+    // afiliación institucional.
     const sub = await prisma.subscription.findFirstOrThrow({ where: { userId: fx.student1.id } })
-    expect(sub.status).toBe('active')
-    expect(sub.currentPeriodEnd.getTime()).toBe(endsAt.getTime())
+    expect(sub.status).toBe('frozen')
+    expect(sub.frozenRemainingDays).toBe(45)
+    expect(sub.frozenOriginalEnd?.getTime()).toBe(endsAt.getTime())
 
     const frozen = await prisma.userMembership.findFirstOrThrow({
       where: { userId: fx.student1.id, isActive: true },
@@ -414,9 +626,13 @@ describe('Fase 6: prioridad institucional sobre Individual Pro', () => {
     const state = await getMembershipState(fx.student3.id)
     expect(state.kind).toBe('commercial')
 
-    // La fecha original se conserva: no se reinicia el ciclo.
+    // El tiempo remanente se conserva: se restaura a partir de la liberacion,
+    // no desde la fecha original, que ya estaria agotada en una afiliacion larga.
     const after = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })
-    expect(after.currentPeriodEnd.getTime()).toBe(endsAt.getTime())
+    const dias = Math.round((after.currentPeriodEnd.getTime() - Date.now()) / (24 * 60 * 60 * 1000))
+    expect(dias).toBeGreaterThan(44)
+    expect(dias).toBeLessThan(46)
+    expect(after.autoRenew).toBe(true)
   })
 
   test('no reactiva una suscripcion cancelada durante la congelacion', async () => {
@@ -472,10 +688,11 @@ describe('Fase 6: prioridad institucional sobre Individual Pro', () => {
     })
     expect(active).toHaveLength(0)
 
-    // El registro de la suscripción no se altera: ni se reescribe su fecha ni
-    // se cambia su estado almacenado.
+    // El registro de la suscripción no se destruye: queda congelada sin días
+    // remanentes, de modo que la restauración no reanude cobros ni acceso.
     const after = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })
-    expect(after.status).toBe('active')
+    expect(after.status).toBe('frozen')
+    expect(after.frozenRemainingDays).toBe(0)
     expect(after.currentPeriodEnd.getTime()).toBe(periodEnd.getTime())
 
     // Sin embargo el acceso efectivo no es comercial: el ciclo ya venció.

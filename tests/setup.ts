@@ -54,6 +54,8 @@ beforeEach(async () => {
       'EnrollmentRequest',
       'LeaveRequest',
       'UserMembership',
+      // Cola de operaciones remotas: FK a Subscription y User (SetNull).
+      'OperacionRemota',
     'GroupMember',   // R25: antes de User/Group por las FK
     'Group',         // R25: coordinador referencia a User
     'Institution',   // R25: sin FK hacia User, va al final de las nuevas
