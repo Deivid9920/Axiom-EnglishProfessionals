@@ -7,8 +7,6 @@ import { db } from '@/lib/db'
 import { logger, audit } from '@/lib/observability'
 import { ROLES, ROLE_PERMISSIONS, type Role, type Permission } from '@/lib/types'
 
-const DEV_FALLBACK_SECRET = 'axiom-dev-secret-DO-NOT-USE-IN-PRODUCTION-32chars-min'
-
 let cachedSecret: Uint8Array | null = null
 let devWarningShown = false
 
@@ -21,12 +19,16 @@ function getJwtSecret(): Uint8Array {
       throw new Error('FATAL: JWT_SECRET environment variable is required in production. Set it in .env')
     }
     if (!devWarningShown) {
-      console.warn(' WARNING: JWT_SECRET not set. Using insecure dev fallback. DO NOT use in production.')
+      console.warn(' WARNING: JWT_SECRET not set. JWT signing will fail until JWT_SECRET is configured.')
       devWarningShown = true
     }
   }
 
-  cachedSecret = new TextEncoder().encode(raw || DEV_FALLBACK_SECRET)
+  if (!raw) {
+    throw new Error('JWT_SECRET environment variable is required. Set it in .env or environment.')
+  }
+
+  cachedSecret = new TextEncoder().encode(raw)
   return cachedSecret
 }
 const ACCESS_TOKEN_TTL = 15 * 60  // 15 minutes (seconds)
@@ -286,7 +288,10 @@ export async function registerUser(opts: {
   institutionCode?: string // R26 — código de institución verificada (opcional)
 }): Promise<{ ok: true; userId: string; institutionName?: string } | { ok: false; error: string }> {
   const email = opts.email.toLowerCase().trim()
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  // RFC 5321 limita el correo a 254 caracteres. Acotar la longitud antes de
+  // aplicar la expresión regular elimina cualquier superficie de retroceso
+  // polinómico sobre datos controlados por el usuario.
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { ok: false, error: 'Email inválido' }
   }
 
@@ -389,10 +394,11 @@ export async function authenticate(opts: {
     throw err
   }
 
-  // Use a dummy hash that will always fail verification.
-  const DUMMY_HASH = '$argon2id$v=19$m=19456,t=2,p=1$dGhpcyBpcyBhIGR1bW15IHNhbHQ$dummyhashthatwillalwaysfailverification1234567890'
-  const hashToVerify = user?.passwordHash || DUMMY_HASH
-  const valid = await verifyPassword(opts.password, hashToVerify)
+  // Un usuario sin hash de contraseña no puede autenticarse por contraseña.
+  // No se usa un hash ficticio: la verificación se omite y el resultado es
+  // siempre fallo, evitando revelar si el usuario existe o no.
+  const hashToVerify = user?.passwordHash
+  const valid = hashToVerify ? await verifyPassword(opts.password, hashToVerify) : false
 
   if (!user || !valid) {
     if (!user) {
