@@ -18,8 +18,8 @@ negocio: eran pruebas que exigían un contrato que la arquitectura ya no tenía.
 **Final.** 29 de 29 aprobadas, sobre el mismo código, con las pruebas
 corregidas al contrato real y sin eliminar ninguna garantía.
 
-Branch `feat/01-pilot-foundation`, HEAD `4441223`, sin operaciones de escritura
-en Git durante toda la intervención.
+Branch `feat/01-pilot-foundation`, HEAD `b53b606`, commit y push ejecutados
+en `origin/feat/01-pilot-foundation` sin merge con `main` ni force push.
 
 ---
 
@@ -273,7 +273,7 @@ SHA-256 antes y después de la intervención y quedaron idénticos:
    contra ese entorno.
 3. Revisar el registro del cuerpo de respuesta en `src/lib/billing/index.ts`.
 4. Ejecutar Code Scanning, Dependabot y Secret Scanning en GitHub.
-5. Autorizar el staging, el commit y el push.
+5. (Completado) Staging, commit y push ejecutados en `origin/feat/01-pilot-foundation`, HEAD `b53b606`.
 
 Comandos exactos para las verificaciones:
 
