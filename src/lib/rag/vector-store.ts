@@ -12,6 +12,9 @@ export interface VectorPoint {
     documentId?: string
     chunkId: string
     content: string
+    // Fase IV (PHASES.md 5.5): propietario del chunk. Presente en todo chunk de
+    // usuario (source 'user_document'); ausente en el corpus compartido.
+    userId?: string
     domain?: string
     cefrLevel?: string
     section?: string
@@ -29,7 +32,9 @@ export interface SearchParams {
     domain?: string
     cefrLevels?: string[]
     source?: VectorPoint['payload']['source']
-    userId?: string  // for user_document filter
+    // Fase IV (PHASES.md 5.5): propietario exigido. Se aplica a chunks de usuario
+    // (source 'user_document' o con payload.userId); el corpus compartido no se filtra.
+    userId?: string
     sourceIds?: string[]
   }
 }
@@ -81,10 +86,11 @@ class InMemoryVectorStore {
         if (f.cefrLevels && point.payload.cefrLevel && !f.cefrLevels.includes(point.payload.cefrLevel)) continue
         if (f.source && point.payload.source !== f.source) continue
         if (f.sourceIds && !f.sourceIds.includes(point.payload.sourceId)) continue
-        if (f.userId && point.payload.documentId) {
-          // user_document filter requires user_id check
-          // (in real Qdrant this would be a payload match)
-          // we handle it at the chunk-fetch level via DB
+        // Fase IV (PHASES.md 5.5): los chunks de un usuario nunca son
+        // recuperables por otro. Sin este filtro, una búsqueda filtrada sólo
+        // por dominio/CEFR devuelve documentos privados de terceros.
+        if (f.userId && (point.payload.source === 'user_document' || point.payload.userId)) {
+          if (point.payload.userId !== f.userId) continue
         }
       }
 
@@ -179,9 +185,19 @@ class QdrantVectorStore {
     const must: any[] = []
     if (filter.domain) must.push({ key: 'domain', match: { value: filter.domain } })
     if (filter.source) must.push({ key: 'source', match: { value: filter.source } })
+    // Fase IV (PHASES.md 5.5): los chunks de un usuario nunca son recuperables
+    // por otro. El corpus compartido no lleva userId, así que se admite
+    // userId ausente o igual al del solicitante.
+    if (filter.userId) {
+      must.push({
+        should: [
+          { key: 'userId', match: { value: filter.userId } },
+          { isEmpty: { key: 'userId' } },
+        ],
+      })
+    }
     if (filter.cefrLevels?.length) {
-      const should = filter.cefrLevels.map(level => ({ key: 'cefrLevel', match: { value: level } }))
-      return { must, should }
+      must.push({ should: filter.cefrLevels.map(level => ({ key: 'cefrLevel', match: { value: level } })) })
     }
     if (filter.sourceIds?.length) {
       // Qdrant matches one of the sourceIds
@@ -315,6 +331,9 @@ export async function indexChunk(opts: {
   chunkId: string
   content: string
   documentId?: string
+  // Fase IV (PHASES.md 5.5): propietario del chunk (obligatorio si
+  // source === 'user_document').
+  userId?: string
   domain?: string
   cefrLevel?: string
   section?: string
@@ -334,6 +353,7 @@ export async function indexChunk(opts: {
     vector,
     payload: {
       documentId: opts.documentId,
+      userId: opts.userId,
       chunkId: opts.chunkId,
       content: opts.content,
       domain: opts.domain,

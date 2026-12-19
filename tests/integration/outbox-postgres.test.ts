@@ -1,0 +1,169 @@
+/**
+ * Cola de operaciones remotas sobre PostgreSQL real (Testcontainers).
+ *
+ * Estas pruebas ejecutan `encolarOperacionRemota()` y `procesarOutboxRemoto()`
+ * contra el mismo servicio que usan los flujos de congelacion y liberacion, con
+ * el cliente Prisma generado desde `prisma/schema.prisma` para PostgreSQL. No
+ * reproducen el algoritmo: importan y ejercitan el modulo real, de modo que un
+ * cambio en su logica se evalua aqui y no solo en las pruebas unitarias.
+ *
+ * El entorno es desechable. `DATABASE_URL` se redefine antes de importar los
+ * modulos de `src/lib` para que ninguna prueba pueda alcanzar una base
+ * persistente. El ejecutor del proveedor se inyecta: ninguna prueba realiza
+ * llamadas reales a Mercado Pago.
+ */
+import { describe, expect, test, beforeAll, afterAll } from 'vitest'
+import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { assertDockerAvailable, startPostgresForTests } from '../postgres-container'
+import {
+  encolarOperacionRemota,
+  procesarOutboxRemoto,
+  OUTBOX_RETRY_SCHEDULE_MINUTES,
+} from '../../src/lib/billing/outbox'
+
+let teardown: (() => Promise<void>) | null = null
+let pg: any = null
+
+beforeAll(async () => {
+  await assertDockerAvailable()
+  const env = await startPostgresForTests()
+  pg = new (await import(
+    join(process.cwd(), 'node_modules', '.prisma-pg-test', 'client', 'index.js')
+  )).PrismaClient({ datasources: { db: { url: env.databaseUrl } } })
+  await pg.$connect()
+  teardown = env.teardown
+
+  // Redefinir antes de importar: el cliente por defecto de src/lib toma este
+  // destino aislado, nunca la base persistente.
+  process.env.DATABASE_URL = env.databaseUrl
+}, 300_000)
+
+afterAll(async () => {
+  delete process.env.DATABASE_URL
+  await pg?.$disconnect()
+  await teardown?.()
+}, 120_000)
+
+function referencia(): string {
+  return `preapproval-${randomBytes(6).toString('hex')}`
+}
+
+async function encolar(ref: string, operacion = 'pausar') {
+  return pg.operacionRemota.create({
+    data: { referenciaRemota: ref, operacion },
+    select: { id: true },
+  })
+}
+
+describe('Cola de operaciones remotas sobre PostgreSQL', () => {
+  test('el commit confirma la operacion remota junto con la congelacion local', async () => {
+    const ref = referencia()
+    // Una transaccion que encola y revierte: si el patron outbox es correcto, la
+    // operacion remota no sobrevive al rollback.
+    let error: unknown = null
+    try {
+      await pg.$transaction(async (tx: any) => {
+        await encolarOperacionRemota(tx, { referenciaRemota: ref, operacion: 'pausar' })
+        throw new Error('FALLO_LOCAL_SIMULADO')
+      })
+    } catch (e) {
+      error = e
+    }
+    expect((error as Error).message).toBe('FALLO_LOCAL_SIMULADO')
+    const huerfanas = await pg.operacionRemota.count({ where: { referenciaRemota: ref } })
+    expect(huerfanas).toBe(0)
+  })
+
+  test('un fallo del proveedor reprograma y, tras reintentar, la operacion se aplica', async () => {
+    const ref = referencia()
+    await encolar(ref)
+    const ahora = new Date('2026-12-17T00:00:00Z')
+
+    const primero = await procesarOutboxRemoto({
+      now: ahora,
+      cliente: pg,
+      ejecutor: async () => ({ ok: false, error: 'Mercado Pago rechazo la operacion (500)' }),
+    })
+    expect(primero.reagendadas).toBe(1)
+
+    let fila = await pg.operacionRemota.findFirst({ where: { referenciaRemota: ref } })
+    expect(fila.estado).toBe('pendiente')
+    expect(fila.intentos).toBe(1)
+    expect(fila.nextRetryAt.toISOString()).toBe(
+      new Date(ahora.getTime() + OUTBOX_RETRY_SCHEDULE_MINUTES[0]! * 60_000).toISOString(),
+    )
+
+    // Antes del vencimiento el worker no la toca: el backoff se respeta.
+    expect((await procesarOutboxRemoto({ now: ahora, cliente: pg, ejecutor: async () => ({ ok: true }) })).procesadas).toBe(0)
+
+    const despues = new Date(ahora.getTime() + OUTBOX_RETRY_SCHEDULE_MINUTES[0]! * 60_000 + 1_000)
+    const segundo = await procesarOutboxRemoto({
+      now: despues,
+      cliente: pg,
+      ejecutor: async () => ({ ok: true, estadoRemoto: 'paused' }),
+    })
+    expect(segundo.aplicadas).toBe(1)
+    fila = await pg.operacionRemota.findFirst({ where: { referenciaRemota: ref } })
+    expect(fila.estado).toBe('aplicada')
+    expect(fila.estadoRemoto).toBe('paused')
+  })
+
+  test('dos workers concurrentes ejecutan la operacion una sola vez', async () => {
+    const ref = referencia()
+    await encolar(ref)
+
+    const ejecutorLento = async (op: { id: string; referenciaRemota: string; operacion: string }) => {
+      await new Promise(r => setTimeout(r, 50))
+      return { ok: true, estadoRemoto: 'paused' }
+    }
+    const [a, b] = await Promise.all([
+      procesarOutboxRemoto({ cliente: pg, ejecutor: ejecutorLento }),
+      procesarOutboxRemoto({ cliente: pg, ejecutor: ejecutorLento }),
+    ])
+
+    // El bloqueo de fila de PostgreSQL hace que el segundo worker obtenga conteo
+    // cero sobre las filas ya reclamadas: el reparto suma exactamente una.
+    expect(a.procesadas + b.procesadas).toBe(1)
+    expect(a.aplicadas + b.aplicadas).toBe(1)
+
+    const filas = await pg.operacionRemota.findMany({ where: { referenciaRemota: ref } })
+    expect(filas).toHaveLength(1)
+    expect(filas[0].estado).toBe('aplicada')
+  }, 60_000)
+
+  test('una fila reclamada con lease vencido se recupera y no se pierde', async () => {
+    const ref = referencia()
+    const { id } = await encolar(ref)
+    // Simula un worker que murio tras reclamar: claimedAt antiguo, estado en vuelo.
+    await pg.operacionRemota.update({
+      where: { id },
+      data: { estado: 'procesando', claimedAt: new Date(Date.now() - 10 * 60_000) },
+    })
+
+    const resultado = await procesarOutboxRemoto({
+      cliente: pg,
+      ejecutor: async () => ({ ok: true, estadoRemoto: 'authorized' }),
+    })
+    expect(resultado.aplicadas).toBe(1)
+    const fila = await pg.operacionRemota.findUnique({ where: { id } })
+    expect(fila.estado).toBe('aplicada')
+  }, 60_000)
+
+  test('sin credenciales la operacion queda omitida, no aplicada', async () => {
+    const ref = referencia()
+    await encolar(ref)
+    const resultado = await procesarOutboxRemoto({
+      cliente: pg,
+      ejecutor: async () => ({
+        ok: false,
+        omitida: true,
+        error: 'Credenciales de Mercado Pago no configuradas',
+      }),
+    })
+    expect(resultado.omitidas).toBe(1)
+    const fila = await pg.operacionRemota.findFirst({ where: { referenciaRemota: ref } })
+    expect(fila.estado).toBe('omitida')
+    expect(fila.intentos).toBe(0)
+  })
+})

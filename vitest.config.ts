@@ -14,6 +14,9 @@ export default defineConfig({
     // Los archivos comparten una sola BD SQLite con un beforeEach que limpia
     // tablas; en paralelo un archivo puede borrar filas que otro está usando.
     fileParallelism: false,
+    // Aumentar el tiempo de espera por prueba para evitar fallos por
+    // contención de escritura en SQLite bajo concurrencia.
+    testTimeout: 30000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

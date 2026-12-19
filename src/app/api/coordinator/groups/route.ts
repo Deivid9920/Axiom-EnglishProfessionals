@@ -47,6 +47,7 @@ export async function POST(req: NextRequest) {
     coordinatorId: ctx.userId,
     name: parse.data.name,
     institutionId: parse.data.institutionId ?? null,
+    actorRoles: ctx.roles,
   })
   if (!result.ok) {
     logger.warn('coordinator.group_create_failed', { user_id: ctx.userId, error: result.error })

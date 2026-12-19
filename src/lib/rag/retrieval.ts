@@ -57,6 +57,9 @@ export async function retrieve(
         filter: {
           domain: req.domain,
           cefrLevels,
+          // Fase IV (PHASES.md 5.5): los documentos privados del usuario sólo
+          // se recuperan para él; los documentos de otro usuario se excluyen.
+          userId: req.userId,
         },
       })
       span.addEvent('vector.search_done', { count: vectorResults.length })

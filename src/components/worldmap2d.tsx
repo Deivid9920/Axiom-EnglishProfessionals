@@ -20,6 +20,8 @@ import {
 } from '@/lib/world/overworld2d-themes'
 import { AXI_MASCOT_DATA_URI } from '@/lib/world/axi-mascot-svg'
 import { BLOCK_LABELS, COURSE_MODULES, type CourseModule } from '@/lib/books/modules'
+import { ISLAND_NAMES } from '@/lib/world/islands'
+import { scenePhaseForDate } from '@/lib/world/scene'
 import { MS } from '@/components/icons'
 
 export interface WorldCardStatus {
@@ -49,18 +51,9 @@ interface WorldMap2DProps {
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
 const DEG = Math.PI / 180
 
-const ROUTE_STOP_NAMES = [
-  'Casa · México',
-  'Maletas y despedida',
-  'Vuelo · Atlántico',
-  'Llegada · London',
-  'Tren · North Yorkshire',
-  'York · Primer día',
-  'The Shambles · Trabajo',
-  'Hogar · Vecindad',
-  'Museos · Historia viva',
-  'York Minster · Meta B1',
-]
+// Nombres de parada: fuente ÚnICA compartida con el mundo 3D (Fase VII/VIII:
+// la misma isla se llama igual en el globo, en el archipiélago y en el 3D).
+const ROUTE_STOP_NAMES = ISLAND_NAMES
 
 // Coordenadas esféricas (lat, lon en grados) bien repartidas por todo el planeta 360°
 // Cada parada tiene su propia masa verde de isla con costa arenosa rodeada de océano azul
@@ -256,12 +249,16 @@ export function WorldMap2D({
 
     const init = async () => {
       const PIXI = await import('pixi.js')
+      // CSP de producción (sin 'unsafe-eval': src/proxy.ts) + Pixi v8:
+      // el punto de entrada oficial sustituye la comprobación que exige eval.
+      // Sin él, el mundo 2D falla al montar sólo en producción.
+      await import('pixi.js/unsafe-eval')
       if (disposed || !hostRef.current) return
 
       const app = new PIXI.Application()
       await app.init({
         resizeTo: host,
-        backgroundColor: 0xcbe8f3,
+        backgroundColor: 0x0a1024,
         antialias: true,
         resolution: Math.min(window.devicePixelRatio || 1, 2),
         autoDensity: true,
@@ -294,14 +291,23 @@ export function WorldMap2D({
       const axiTex = axiImg ? PIXI.Texture.from(axiImg) : null
 
       // Capas del globo giratorio
+      // CAPA 0: ESPACIO EXTERIOR (fondo oscuro, estrellas, Sol/Luna en orbita)
+      // El planeta con las islas flota en el espacio: fondo oscuro con estrellas
+      // que parpadean despacio, y el Sol o la Luna detras del mundo girando en
+      // una orbita lenta, decididos por la hora del dispositivo del usuario.
+      const skyLayer = new PIXI.Container()
       const bgLayer = new PIXI.Container()
       const globeContainer = new PIXI.Container()
       const routeLayer = new PIXI.Container()
       const islandsLayer = new PIXI.Container()
       islandsLayer.sortableChildren = true
       const fgLayer = new PIXI.Container()
-      app.stage.addChild(bgLayer, globeContainer, routeLayer, islandsLayer, fgLayer)
+      app.stage.addChild(skyLayer, bgLayer, globeContainer, routeLayer, islandsLayer, fgLayer)
 
+      const skyBg = new PIXI.Graphics()
+      const nebulaG = new PIXI.Graphics()
+      const starsG = new PIXI.Graphics()
+      const orbG = new PIXI.Graphics()
       const bgG = new PIXI.Graphics()
       const globeG = new PIXI.Graphics()
       const maskedSurface = new PIXI.Container()
@@ -313,6 +319,7 @@ export function WorldMap2D({
       const globeRimG = new PIXI.Graphics()
       const routesG = new PIXI.Graphics()
 
+      skyLayer.addChild(skyBg, nebulaG, starsG, orbG)
       bgLayer.addChild(bgG)
       maskedSurface.addChild(reefsG, continentsG, gridG, seaLifeG)
       maskedSurface.mask = globeMask
@@ -496,16 +503,133 @@ export function WorldMap2D({
         stopRefs.push(ref)
       })
 
-      // Nubes caricatura estilo Cuphead flotando alrededor del globo
-      const clouds: { g: import('pixi.js').Graphics; speed: number }[] = []
-      for (let c = 0; c < 5; c++) {
+      // Nubes caricatura estilo Cuphead alrededor del globo. Van en una capa de
+      // FONDO (nunca delante del planeta ni de sus islas): ambientan y dan
+      // profundidad sin tapar ninguna parada ni su cartel. Unas pocas, muy
+      // tenues, pasan por delante del cielo lejano para cerrar la sensación
+      // de atmósfera sin competir con los nodos.
+      const clouds: {
+        g: import('pixi.js').Graphics
+        speed: number
+        baseY: number
+        amp: number
+        phase: number
+        front: boolean
+      }[] = []
+      for (let c = 0; c < 8; c++) {
+        const front = c === 1 || c === 6
         const cl = new PIXI.Graphics()
         drawCartoonCloud(cl)
-        cl.scale.set(0.85 + (c % 3) * 0.22)
-        cl.position.set(80 + c * 250, 90 + (c % 3) * 145)
-        fgLayer.addChild(cl)
-        clouds.push({ g: cl, speed: 8 + (c % 3) * 3.5 })
+        cl.scale.set((front ? 0.42 : 0.72) + (c % 3) * 0.16)
+        cl.alpha = front ? 0.34 : 0.8
+        const bx = 60 + c * 190
+        const by = 40 + (c % 4) * 70
+        cl.position.set(bx, by)
+        ;(front ? fgLayer : bgLayer).addChild(cl)
+        clouds.push({
+          g: cl,
+          speed: (front ? 26 : 13) + (c % 3) * 5,
+          baseY: by,
+          amp: front ? 3 : 6,
+          phase: c * 1.3,
+          front,
+        })
       }
+
+      // --- Cielo espacial: fase, estrellas y orbita del cuerpo celeste ---
+      const skyPhase = scenePhaseForDate()
+      const skyIsNight = skyPhase === 'night'
+      const orbColor = skyIsNight ? 0xf3f0e2 : skyPhase === 'dusk' ? 0xffd9a0 : 0xfff0b8
+      const spaceTopCol = 0x060912
+      const spaceMidCol = 0x0a1024
+
+      const spaceStars: { x: number; y: number; r: number; baseA: number; sp: number; ph: number }[] = []
+      const seedSpaceStars = () => {
+        const vw = app.screen.width || 1200
+        const vh = app.screen.height || 680
+        spaceStars.length = 0
+        for (let i = 0; i < 150; i++) {
+          const fx = ((i * 173 + 41) % 10007) / 10007
+          const fy = ((i * 271 + 97) % 9973) / 9973
+          spaceStars.push({
+            x: fx * vw,
+            y: fy * fy * (vh * 0.78),
+            r: 0.8 + ((i * 7) % 3) * 0.55,
+            baseA: 0.28 + ((i * 13) % 5) * 0.13,
+            sp: 0.55 + ((i * 11) % 7) * 0.17,
+            ph: (i % 11) * 0.6,
+          })
+        }
+      }
+      seedSpaceStars()
+      let skyClock = 0
+      let orbitT = 0
+      const ORBIT_SPEED = 0.05 // rad/s: una vuelta completa en ~2 min
+
+      const drawStaticSpace = () => {
+        const vw = app.screen.width || 1200
+        const vh = app.screen.height || 680
+        skyBg.clear()
+        const spaceGrad = new PIXI.FillGradient({
+          type: 'linear',
+          start: { x: 0, y: 0 },
+          end: { x: 0, y: vh },
+          colorStops: [
+            { offset: 0, color: spaceTopCol },
+            { offset: 0.42, color: spaceMidCol },
+            { offset: 1, color: 0x04060f },
+          ],
+          textureSpace: 'global',
+        })
+        skyBg.rect(0, 0, vw, vh)
+        skyBg.fill(spaceGrad)
+
+        nebulaG.clear()
+        nebulaG.circle(vw * 0.22, vh * 0.2, Math.min(vw, vh) * 0.3)
+        nebulaG.fill({ color: 0x1b2a5e, alpha: 0.16 })
+        nebulaG.circle(vw * 0.8, vh * 0.62, Math.min(vw, vh) * 0.34)
+        nebulaG.fill({ color: 0x2a1b4e, alpha: 0.12 })
+
+        // El cielo no es arrastrable ni se proyecta sobre el globo: se queda
+        // fijo al viewport, como un espacio detras del planeta.
+        seedSpaceStars()
+      }
+
+      const drawSkyMotion = () => {
+        const vw = app.screen.width || 1200
+        const vh = app.screen.height || 680
+        starsG.clear()
+        for (const st of spaceStars) {
+          const tw = 0.62 + 0.38 * Math.sin(skyClock * st.sp + st.ph)
+          starsG.circle(st.x, st.y, st.r)
+          starsG.fill({ color: 0xfaf3e7, alpha: st.baseA * tw })
+        }
+        orbG.clear()
+        const orbR = 26
+        const ocx = vw * 0.5
+        const ocy = vh * 0.5
+        const orbX = ocx + Math.cos(orbitT) * vw * 0.42
+        const orbY = ocy + Math.sin(orbitT) * vh * 0.3
+        orbG.circle(orbX, orbY, orbR * 2.6)
+        orbG.fill({ color: orbColor, alpha: skyIsNight ? 0.06 : 0.1 })
+        orbG.circle(orbX, orbY, orbR * 1.7)
+        orbG.fill({ color: orbColor, alpha: skyIsNight ? 0.1 : 0.16 })
+        orbG.circle(orbX, orbY, orbR)
+        orbG.fill({ color: orbColor, alpha: skyIsNight ? 0.95 : 0.92 })
+        if (skyIsNight) {
+          orbG.circle(orbX - 8, orbY - 6, 5.5)
+          orbG.fill({ color: 0xcfcabb, alpha: 0.55 })
+          orbG.circle(orbX + 7, orbY + 4, 4)
+          orbG.fill({ color: 0xcfcabb, alpha: 0.45 })
+          orbG.circle(orbX + 2, orbY - 11, 2.8)
+          orbG.fill({ color: 0xcfcabb, alpha: 0.4 })
+        } else {
+          orbG.circle(orbX, orbY, orbR * 0.72)
+          orbG.fill({ color: 0xfff8dc, alpha: 0.55 })
+        }
+      }
+      drawStaticSpace()
+      drawSkyMotion()
 
       // Dibuja el fondo azul bajito y la base del globo a pantalla completa
       const drawStaticGlobe = () => {
@@ -516,19 +640,9 @@ export function WorldMap2D({
         const R = Math.min(vw * 0.4, vh * 0.44, 335)
 
         bgG.clear()
-        const skyGrad = new PIXI.FillGradient({
-          type: 'linear',
-          start: { x: 0, y: 0 },
-          end: { x: 0, y: vh },
-          colorStops: [
-            { offset: 0, color: 0xd8f0f8 },
-            { offset: 0.55, color: 0xc4e5f2 },
-            { offset: 1, color: 0xadd8ea },
-          ],
-          textureSpace: 'global',
-        })
-        bgG.rect(0, 0, vw, vh)
-        bgG.fill(skyGrad)
+        // El cielo lo pinta la capa espacial (skyBg); bgG queda libre para
+        // elementos del primer plano que no dependen de la fase del dia.
+        drawStaticSpace()
 
         globeG.clear()
         globeG.circle(cx, cy + 14, R * 1.06)
@@ -684,14 +798,17 @@ export function WorldMap2D({
           gridG.stroke({ width: 1.1, color: 0xfaf3e7, alpha: 0.17 })
         }
 
-        // 2b. Vida marina animada sobre la esfera: olas blancas, boyas mediasumergidas y barquitos
+        // 2b. Vida marina animada sobre la esfera: olas blancas, boyas mediasumergidas y barquitos.
+        // La fase del oleaje depende de la longitud: las crestas parecen viajar
+        // por el océano en lugar de oscilar cada una por su cuenta.
         seaLifeG.clear()
         OCEAN_WAVE_SPOTS.forEach(w => {
           const p = projectSphere(w.lat, w.lon, rotLat, rotLon, cx, cy, R)
           if (p.z < 0.12) return
-          const drift = Math.sin(elapsed * 1.4 + w.phase) * 4
+          const drift = Math.sin(elapsed * 1.4 + w.phase + w.lon * 0.045) * 4.5
           const s = 0.6 + p.z * 0.5
-          seaLifeG.moveTo(p.x - 9 * s + drift, p.y)
+          const lift = Math.sin(elapsed * 2.1 + w.phase) * 1.6 * s
+          seaLifeG.moveTo(p.x - 9 * s + drift, p.y + lift)
           seaLifeG.quadraticCurveTo(p.x - 4 * s + drift, p.y - 3 * s, p.x + drift, p.y)
           seaLifeG.quadraticCurveTo(p.x + 4 * s + drift, p.y - 3 * s, p.x + 9 * s + drift, p.y)
           seaLifeG.stroke({ width: 1.8 * s, color: 0xfaf3e7, alpha: 0.42 * p.z, cap: 'round' })
@@ -858,6 +975,12 @@ export function WorldMap2D({
         const dt = ticker.deltaMS / 1000
         elapsed += dt
 
+        // Cielo espacial: el cuerpo celeste avanza por su orbita y las
+        // estrellas parpadean despacio, al margen de la rotacion del globo.
+        skyClock += dt
+        orbitT += ORBIT_SPEED * dt
+        drawSkyMotion()
+
         if (!dragging) {
           if (targetRotLon !== null && targetRotLat !== null) {
             let diff = targetRotLon - rotLon
@@ -884,7 +1007,12 @@ export function WorldMap2D({
         const vw = app.screen.width || 1100
         clouds.forEach(c => {
           c.g.x += c.speed * dt
-          if (c.g.x > vw + 100) c.g.x = -100
+          if (c.g.x > vw + 120) c.g.x = -140
+          // vaivén vertical y respiración de opacidad: nubes vivas, no calcomanías
+          const bob = Math.sin(elapsed * (c.front ? 0.9 : 0.5) + c.phase)
+          c.g.y = c.baseY + bob * c.amp
+          const baseAlpha = c.front ? 0.3 : 0.74
+          c.g.alpha = baseAlpha + bob * (c.front ? 0.06 : 0.1)
         })
       })
     }

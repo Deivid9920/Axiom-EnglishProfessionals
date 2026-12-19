@@ -16,10 +16,15 @@ const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
   : ['http://localhost:3000', 'http://localhost:81']  // dev defaults
 
-// SECURITY: JWT secret must match the main app
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'axiom-dev-secret-DO-NOT-USE-IN-PRODUCTION-32chars-min'
-)
+// SECURITY: JWT secret must match the main app. Arranca solo si esta configurado:
+// un secreto publico conocido permitiria suplantar a cualquier usuario, incluido
+// el administrador. Mismo criterio que src/lib/auth.
+const RAW_SECRET = process.env.JWT_SECRET
+if (!RAW_SECRET) {
+  console.error('[chat-service] JWT_SECRET no esta configurado. Abortando arranque.')
+  process.exit(1)
+}
+const JWT_SECRET = new TextEncoder().encode(RAW_SECRET)
 
 // SECURITY: Rate limiting per socket
 const MESSAGE_RATE_LIMIT = 10  // messages per 10 seconds

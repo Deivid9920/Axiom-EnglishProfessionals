@@ -1,0 +1,154 @@
+// Fase IV — suspension remota de cobros en Mercado Pago.
+//
+// La congelacion local impide que el ciclo interno de renovacion vuelva a cobrar,
+// pero no actua sobre el proveedor: mientras la preapproval siga `authorized`,
+// Mercado Pago conserva el mandato y puede ejecutar cargos. Estas pruebas fijan
+// el comportamiento del modulo que cierra esa diferencia.
+//
+// Se mockea `fetch`, que es la unica salida del servicio: se verifica el cuerpo
+// y el verbo enviados contra la operacion documentada por el proveedor
+//   PUT /preapproval/{id}  {"status":"paused"}     detiene nuevos cargos
+//   PUT /preapproval/{id}  {"status":"authorized"} reanuda los cargos
+// y se comprueba que una respuesta no exitosa NUNCA se presenta como exito.
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
+import {
+  suspenderCobrosRemotos,
+  suspensionRemotaDisponible,
+  estadoRemotoCompatibleConCongelacion,
+} from '@/lib/billing/suspension-remota'
+
+const PREAPPROVAL = 'preapproval-de-prueba'
+const MP_BASE = 'https://api.mercadopago.com/preapproval/'
+
+const ORIGINAL_TOKEN = process.env.MERCADO_PAGO_ACCESS_TOKEN
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  if (ORIGINAL_TOKEN === undefined) delete process.env.MERCADO_PAGO_ACCESS_TOKEN
+  else process.env.MERCADO_PAGO_ACCESS_TOKEN = ORIGINAL_TOKEN
+})
+
+function mockFetch(respuesta: { ok: boolean; status: number; cuerpo: unknown }) {
+  const fetchMock = vi.fn(async () => ({
+    ok: respuesta.ok,
+    status: respuesta.status,
+    text: async () =>
+      typeof respuesta.cuerpo === 'string'
+        ? respuesta.cuerpo
+        : JSON.stringify(respuesta.cuerpo),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+describe('disponibilidad de la suspension remota', () => {
+  beforeEach(() => {
+    process.env.MERCADO_PAGO_ACCESS_TOKEN = 'token-de-prueba'
+  })
+
+  test('con credenciales la operacion esta disponible', () => {
+    expect(suspensionRemotaDisponible()).toBe(true)
+  })
+
+  test('sin credenciales la operacion se declara no disponible', () => {
+    delete process.env.MERCADO_PAGO_ACCESS_TOKEN
+    expect(suspensionRemotaDisponible()).toBe(false)
+  })
+})
+
+describe('pausa de cobros', () => {
+  beforeEach(() => {
+    process.env.MERCADO_PAGO_ACCESS_TOKEN = 'token-de-prueba'
+  })
+
+  test('pausar envia PUT con status paused a la preapproval indicada', async () => {
+    const fetchMock = mockFetch({ ok: true, status: 200, cuerpo: { status: 'paused' } })
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
+
+    expect(resultado.ok).toBe(true)
+    expect(resultado.estadoRemoto).toBe('paused')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe(MP_BASE + PREAPPROVAL)
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(String(init.body))).toEqual({ status: 'paused' })
+    const cabeceras = init.headers as Record<string, string>
+    expect(cabeceras.Authorization).toBe('Bearer token-de-prueba')
+  })
+
+  test('reactivar envia PUT con status authorized', async () => {
+    const fetchMock = mockFetch({ ok: true, status: 200, cuerpo: { status: 'authorized' } })
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'reactivar')
+
+    expect(resultado.ok).toBe(true)
+    expect(resultado.estadoRemoto).toBe('authorized')
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body))).toEqual({ status: 'authorized' })
+  })
+
+  test('una respuesta vacia del proveedor no inventa el estado', async () => {
+    mockFetch({ ok: true, status: 200, cuerpo: '' })
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
+
+    // El estado esperado se usa como respaldo, no como dato confirmado: el
+    // resultado sigue siendo ok porque el proveedor acepto la operacion.
+    expect(resultado.ok).toBe(true)
+    expect(resultado.estadoRemoto).toBe('paused')
+  })
+
+  test('un rechazo del proveedor se propaga como fallo, nunca como exito', async () => {
+    mockFetch({ ok: false, status: 400, cuerpo: { message: 'invalid status' } })
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
+
+    expect(resultado.ok).toBe(false)
+    expect(resultado.omitida).toBeUndefined()
+    expect(resultado.error).toContain('400')
+  })
+
+  test('un error de red se propaga como fallo', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('socket cerrado')
+      }),
+    )
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
+
+    expect(resultado.ok).toBe(false)
+    expect(resultado.error).toBe('socket cerrado')
+  })
+
+  test('sin credenciales la operacion se omite y no se llama al proveedor', async () => {
+    delete process.env.MERCADO_PAGO_ACCESS_TOKEN
+    const fetchMock = mockFetch({ ok: true, status: 200, cuerpo: { status: 'paused' } })
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
+
+    expect(resultado.ok).toBe(false)
+    expect(resultado.omitida).toBe(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('estado remoto frente a la congelacion', () => {
+  test('paused es compatible con una congelacion reversible', () => {
+    expect(estadoRemotoCompatibleConCongelacion('paused')).toBe(true)
+  })
+
+  test('authorized tambien es compatible: es el estado de reanudacion', () => {
+    expect(estadoRemotoCompatibleConCongelacion('authorized')).toBe(true)
+  })
+
+  test('cancelled no es compatible: el proveedor ya cerro el mandato', () => {
+    expect(estadoRemotoCompatibleConCongelacion('cancelled')).toBe(false)
+  })
+
+  test('un estado desconocido no se trata como compatible', () => {
+    expect(estadoRemotoCompatibleConCongelacion('pendiente')).toBe(false)
+  })
+})

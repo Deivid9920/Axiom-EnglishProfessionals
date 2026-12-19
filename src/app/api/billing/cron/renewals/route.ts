@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requirePermission } from '@/lib/auth'
 import { runRenewalCycle } from '@/lib/billing'
 import { processEmailRetries } from '@/lib/notifications/email'
+import { procesarOutboxRemoto } from '@/lib/billing/outbox'
 import { audit } from '@/lib/observability'
 
 export async function POST(req: NextRequest) {
@@ -50,11 +51,17 @@ export async function POST(req: NextRequest) {
   // (backoff 5/30/120 min). Sin reintentos vencidos es un no-op barato.
   const emailRetries = await processEmailRetries({ now })
 
+  // Cola de operaciones remotas: pausas y reanudaciones de cobro en Mercado Pago
+  // encoladas por las congelaciones y liberaciones institucionales. Sin este
+  // paso las operaciones quedarian 'pendientes' para siempre y las suscripciones
+  // congeladas seguirian autorizadas en el proveedor.
+  const outboxRemoto = await procesarOutboxRemoto({ now })
+
   await audit('billing.renewal_cycle_run', {
     resourceType: 'system',
     resourceId: 'billing-cron',
-    metadata: { authorizedVia, ...result, emailRetries },
+    metadata: { authorizedVia, ...result, emailRetries, outboxRemoto },
   })
 
-  return NextResponse.json({ ok: true, authorizedVia, ...result, emailRetries })
+  return NextResponse.json({ ok: true, authorizedVia, ...result, emailRetries, outboxRemoto })
 }

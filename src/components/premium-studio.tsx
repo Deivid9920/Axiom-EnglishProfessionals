@@ -13,7 +13,7 @@ import { Textarea } from '@/components/ui/textarea'
 
 interface SubscriptionLike {
   planCode: string
-  features: { maxSessionsPerMonth: number; ragEnabled: boolean; voiceEnabled: boolean; teamEnabled: boolean; adminEnabled: boolean; prioritySupport: boolean } | null
+  features: { maxSessionsPerMonth: number; professionalStudioEnabled: boolean; ragEnabled: boolean; voiceEnabled: boolean; teamEnabled: boolean; adminEnabled: boolean; prioritySupport: boolean } | null
   subscription: { id: string; status: string; cadence: string; currentPeriodStart: string; currentPeriodEnd: string; cancelAtPeriodEnd: boolean } | null
 }
 
@@ -305,7 +305,7 @@ function LockedView() {
 }
 
 export default function PremiumStudio({ subscription }: { subscription: SubscriptionLike | null }) {
-  const isPremium = Boolean(subscription?.features?.voiceEnabled || subscription?.features?.ragEnabled)
+  const isPremium = Boolean(subscription?.features?.professionalStudioEnabled)
   const [studio, setStudio] = useState<'writing' | 'interview' | 'meeting'>('writing')
   const [libOpen, setLibOpen] = useState(false)
   const [libKey, setLibKey] = useState(0)

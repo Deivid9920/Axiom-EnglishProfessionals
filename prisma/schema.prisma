@@ -48,6 +48,7 @@ model User {
   practiceSessions      PracticeSession[]
   premiumDrafts         PremiumDraft[]
   emailLogs             EmailLog[]
+  operacionesRemotas    OperacionRemota[]
 
   // R25 — coordinación: número de control escolar y membresías
   controlNumber         String?   @unique
@@ -58,6 +59,13 @@ model User {
   institutionId         String?
   institution           Institution? @relation(fields: [institutionId], references: [id], onDelete: SetNull)
 
+
+  // Membresias (Fases 5-7): licencias institucionales, solicitudes y estado
+  // comercial vigente del usuario. Ver StudentLicense y UserMembership.
+  licenses              StudentLicense[]
+  enrollmentRequests    EnrollmentRequest[]
+  leaveRequests         LeaveRequest[]
+  memberships           UserMembership[]
   @@index([email])
   @@index([createdAt])
 }
@@ -77,6 +85,18 @@ model Institution {
   groups           Group[]
   people           User[]
 
+
+  // Membresias (Fase 5): plazas de estudiante contratadas por la institucion.
+  // El valor 0 significa "sin licencias emitidas todavia" y bloquea la
+  // aprobacion de incorporaciones hasta que un administrador lo ajuste.
+  seatsContracted   Int      @default(0)
+  // Personal administrativo y docente. No consume licencias de estudiante
+  // (regla 4.5): sus limites se definen por contratacion, no por plaza.
+  staffSeats       Int      @default(0)
+
+  licenses         StudentLicense[]
+  enrollmentRequests EnrollmentRequest[]
+  leaveRequests    LeaveRequest[]
   @@index([status])
 }
 
@@ -147,6 +167,58 @@ model UserRole {
 
   @@id([userId, roleId])
   @@index([roleId])
+}
+
+// 2.6 COLA DE SUSPENSION REMOTA (regla 4.1)
+//
+// La congelacion local y la pausa en el proveedor son dos operaciones
+// distintas. La local confirma dentro de la transaccion que crea la licencia;
+// la remota no puede ir dentro sin someter el alta institucional a un servicio
+// externo que puede fallar por causas ajenas al estudiante. Sin una cola
+// persistente, el resultado de esa llamada vivia solo en memoria: si fallaba,
+// la suscripcion quedaba congelada localmente pero seguia autorizada en
+// Mercado Pago, con el mandato de cobro vigente.
+//
+// La fila se escribe DENTRO de la transaccion local, de modo que no puede
+// existir una congelacion confirmada sin su operacion remota ni una operacion
+// remota huerfana de congelacion. El worker la ejecuta despues con reintentos.
+model OperacionRemota {
+  id             String   @id @default(cuid())
+  proveedor      String   @default("mercado_pago") // mercado_pago | ...
+  // Identificador de la suscripcion EN EL PROVEEDOR (preapproval id), no el id
+  // local: es el dato que la operacion remota necesita.
+  referenciaRemota String
+  operacion       String // pausar | reactivar
+  estado          String @default("pendiente") // pendiente | procesando | aplicada | omitida | fallida
+
+  // Reintentos con backoff acotado. `intentos` cuenta los fallidos, de modo que
+  // el calendario es determinista y reproducible.
+  intentos    Int       @default(0)
+  nextRetryAt DateTime?
+
+  // Sello del worker que reclamo la fila. Si un proceso muere entre el reclamo
+  // y la escritura final, la fila queda 'procesando' con claimedAt vencido y se
+  // vuelve a reclamar: la operacion no se pierde ni se duplica.
+  claimedAt DateTime?
+
+  // Resultado real de la ultima ejecucion. `ultimoError` solo guarda el mensaje
+  // del proveedor o de red; nunca el token de acceso.
+  ultimoError  String?
+  estadoRemoto String?
+  processedAt  DateTime?
+
+  // Contexto de auditoria: sobre quien y que suscripcion actua la operacion.
+  userId         String?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  subscriptionId String?
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([estado, nextRetryAt])
+  @@index([referenciaRemota, operacion, estado])
+  @@index([userId])
 }
 
 // 3. USER PROFILE
@@ -251,7 +323,7 @@ model Subscription {
   planId String
   plan   Plan   @relation(fields: [planId], references: [id])
 
-  status             String   @default("active") // active | past_due | canceled | trialing
+  status             String   @default("active") // active | past_due | canceled | trialing | frozen
   cadence            String   @default("monthly") // monthly | annual
   currentPeriodStart DateTime
   currentPeriodEnd   DateTime
@@ -261,6 +333,15 @@ model Subscription {
   mercadoPagoSubscriptionId String? // MP subscription external ID
   mercadoPagoCustomerId     String?
 
+  // Congelacion por afiliacion institucional (regla 4.1): la suscripcion
+  // deja de cobrarse sin perder el periodo restante; frozenRemainingDays
+  // conserva los dias a restaurar y frozenOriginalEnd deja constancia del
+  // fin original. Mientras status sea 'frozen' el ciclo la omite.
+  frozenAt           DateTime?
+  frozenRemainingDays Int?
+  frozenOriginalEnd  DateTime?
+  frozenAutoRenew    Boolean?
+
   // R31-b — dunning: reintento de cobros fallidos con backoff
   renewalRetryCount Int      @default(0) // intentos de cobro fallidos consecutivos
   nextRetryAt       DateTime? // próximo reintento programado (null = sin reintento pendiente)
@@ -268,7 +349,8 @@ model Subscription {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  payments Payment[]
+  payments            Payment[]
+  operacionesRemotas  OperacionRemota[]
 
   @@index([userId])
   @@index([status])
@@ -301,6 +383,144 @@ model Payment {
   @@index([userId, createdAt])
   @@index([status])
   @@index([providerPaymentId])
+}
+
+// 4.5 MEMBRESIAS - licencias institucionales, solicitudes y estados (Fases 5-7)
+
+// Una licencia representa UNA plaza de acceso institucional contratada. Es
+// independiente de GroupMember: cambiar de grupo no consume una nueva licencia
+// (regla 4.3) y una solicitud pendiente tampoco la consume (regla 4.4).
+model StudentLicense {
+  id             String @id @default(cuid())
+  institutionId  String
+  institution    Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  // Titular de la plaza. Null mientras la licencia esta disponible (sin asignar).
+  studentId      String?
+  student        User?   @relation(fields: [studentId], references: [id], onDelete: SetNull)
+
+  status         String @default("available") // available | assigned | suspended | released | expired
+
+  // Grupo academico vigente del titular. Referencia operativa, no el origen
+  // del derecho: la licencia sobrevive a los cambios de grupo.
+  currentGroupId String?
+
+  // Trazabilidad de la decision de asignacion y liberacion (regla 5.2).
+  assignedAt     DateTime?
+  assignedById   String?
+  releasedAt     DateTime?
+  releasedById   String?
+  releaseReason  String? // cambio de grupo | baja aprobada | termino de contrato | correccion
+
+  // Vencimiento comercial. Null = sigue la vigencia del contrato institucional.
+  expiresAt      DateTime?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([institutionId, status])
+  @@index([studentId])
+  @@index([currentGroupId])
+  @@index([institutionId, studentId, status])
+  // Regla 10: un alumno no mantiene dos licencias asignadas a la vez en la misma
+  // institucion. La restricion parcial equivalente la instala la migracion por
+  // motor, porque Prisma 6 no representa indices parciales.
+}
+
+// Solicitud de incorporacion a la institucion. No consume licencia mientras
+// esta pending; el consumo ocurre en la aprobacion, de forma atomica (Fase 5).
+model EnrollmentRequest {
+  id             String @id @default(cuid())
+  institutionId  String
+  institution    Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  studentId      String
+  student        User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  status         String @default("pending") // pending | approved | rejected | canceled | expired
+  requestedAt    DateTime @default(now())
+  decidedAt      DateTime?
+  decidedById    String?
+  decisionNote   String?
+  // Licencia asignada al aprobar. Se rellena solo si la aprobacion tuvo exito.
+  licenseId      String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([institutionId, status])
+  @@index([studentId, status])
+  @@index([institutionId, studentId, status])
+  // Regla 11: el historial se conserva y un alumno puede volver a solicitar tras
+  // un rechazo o cancelacion; solo se prohibe duplicar 'pending'. La restricion
+  // parcial la instala la migracion por motor.
+}
+
+// Solicitud de baja de un grupo. La autorizacion del maestro y la decision
+// sobre la licencia institucional son pasos distintos (documento 5.2).
+model LeaveRequest {
+  id             String @id @default(cuid())
+  institutionId  String
+  institution    Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  studentId      String
+  student        User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  groupId        String
+  group          Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  // Paso docente: autorizar o rechazar la salida del grupo.
+  status         String @default("pending") // pending | teacher_authorized | teacher_rejected | canceled | left | license_released
+  teacherId      String?
+  teacherDecidedAt DateTime?
+  teacherNote    String?
+
+  // Paso del coordinador: conservar o liberar la licencia institucional.
+  coordinatorId  String?
+  coordinatorDecidedAt DateTime?
+  licenseKept    Boolean?
+  licenseId      String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([institutionId, status])
+  @@index([studentId, status])
+  @@index([groupId])
+}
+
+// Estado comercial vigente de un usuario: acceso gratuito, Individual Pro o
+// institucional. Garantiza la exclusividad de la regla 4.1 sin borrar la
+// suscripcion Individual Pro ni su tiempo restante.
+model UserMembership {
+  id             String @id @default(cuid())
+  userId         String
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // commercial | institutional
+  kind           String
+  planCode       String? // plan comercial activo: basico | pro | equipo | enterprise
+  status         String @default("free") // free | pro | institutional | frozen
+
+  // Vigencia efectiva del acceso actual.
+  startsAt       DateTime @default(now())
+  endsAt         DateTime?
+  isActive       Boolean @default(true)
+
+  // Suscripcion individual congelada por afiliacion institucional (Fase 6).
+  // Conserva el periodo original para restaurar el tiempo restante exacto.
+  frozenSubscriptionId String?
+  frozenAt       DateTime?
+  frozenRemainingDays Int?
+
+  // Institucion que origina el acceso cuando kind = institutional.
+  institutionId  String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userId, isActive, kind])
+  @@index([userId, isActive])
+  @@index([kind, status])
 }
 
 // 5. LEARNING SESSIONS
@@ -1187,6 +1407,7 @@ model Group {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  leaveRequests LeaveRequest[]
   @@index([coordinatorId])
   @@index([institutionId])
 }

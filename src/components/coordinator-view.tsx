@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { MS, Loader2 } from '@/components/icons'
+import LicensesSection from '@/components/licenses-section'
 
 interface MemberProgress {
   userId: string
@@ -208,6 +209,8 @@ function GroupCard({ group, institutions, onChanged }: {
   const [roleInGroup, setRoleInGroup] = useState<'student' | 'maestro'>('student')
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [draftName, setDraftName] = useState(group.name)
   const [showMetrics, setShowMetrics] = useState(false)
   const [showBulk, setShowBulk] = useState(false)
 
@@ -238,6 +241,22 @@ function GroupCard({ group, institutions, onChanged }: {
       const data = await res.json()
       if (res.ok && data.ok) { toast.success(`${label} salió del grupo`); onChanged() }
       else toast.error(data.error || 'No se pudo remover')
+    } catch { toast.error('Error de red') } finally { setBusy(false) }
+  }
+
+  async function renameGroup() {
+    const name = draftName.trim()
+    if (name.length < 2) { toast.error('Escribe un nombre para el grupo'); return }
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/coordinator/groups/${group.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      })
+      const data = await res.json()
+      if (res.ok && data.ok) { toast.success('Grupo actualizado'); setEditing(false); onChanged() }
+      else toast.error(data.error || 'No se pudo actualizar el grupo')
     } catch { toast.error('Error de red') } finally { setBusy(false) }
   }
 
@@ -275,12 +294,34 @@ function GroupCard({ group, institutions, onChanged }: {
               <button onClick={() => setConfirmDelete(false)} className="r20-icon-btn" aria-label="Cancelar"><MS name="close" className="!text-[16px]" /></button>
             </div>
           ) : (
-            <button onClick={() => setConfirmDelete(true)} className="r20-icon-btn flex-shrink-0" aria-label="Eliminar grupo" title="Eliminar grupo">
-              <MS name="delete" className="!text-[16px]" />
-            </button>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button onClick={() => { setDraftName(group.name); setEditing(true) }} className="r20-icon-btn" aria-label="Editar grupo" title="Editar grupo">
+                <MS name="edit" className="!text-[16px]" />
+              </button>
+              <button onClick={() => setConfirmDelete(true)} className="r20-icon-btn" aria-label="Eliminar grupo" title="Eliminar grupo">
+                <MS name="delete" className="!text-[16px]" />
+              </button>
+            </div>
           )
         )}
       </div>
+
+      {editing && group.canManage && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <input
+            className="r20-input !max-w-xs"
+            value={draftName}
+            onChange={e => setDraftName(e.target.value)}
+            maxLength={80}
+            aria-label="Nombre del grupo"
+            autoFocus
+          />
+          <button onClick={renameGroup} disabled={busy || draftName.trim().length < 2} className="r25-primary-btn">
+            {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <MS name="check" className="!text-[14px]" />} Guardar
+          </button>
+          <button onClick={() => { setEditing(false); setDraftName(group.name) }} className="chip-toggle">Cancelar</button>
+        </div>
+      )}
 
       {group.members.length === 0 ? (
         <div className="text-center py-6 text-xs text-[var(--color-muted-navy)]">
@@ -577,6 +618,11 @@ export default function CoordinatorView({ roles }: { roles: string[] }) {
       )}
 
       {/* Crear grupo (sólo coordinadores) */}
+      {/* Fases 5 y 10 — licencias y solicitudes de la institucion del actor */}
+      {canManage && (
+        <LicensesSection hasInstitution={verifiedInstitutions.length > 0} onNeedsReload={load} />
+      )}
+
       {canManage && (
         creating ? (
           <div className="axiom-card p-5 space-y-2.5">

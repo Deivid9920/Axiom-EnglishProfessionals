@@ -7,6 +7,7 @@ import {
   listGroupsForUser, createGroup, deleteGroup, addMember, removeMember,
   createInstitution, listInstitutionsForUser, verifyInstitution,
   getGroupMetrics, bulkAddMembers, parseBulkText, lookupInstitutionByCode,
+  createUserWithRole, setUserRole, renameGroup,
 } from '@/lib/coordinator'
 import { prisma } from '../setup'
 import { hashPassword } from '@/lib/auth'
@@ -17,23 +18,25 @@ async function seedFixture() {
   }
   const passwordHash = await hashPassword('axiom12345')
 
-  async function makeUser(email: string, name: string, roleNames: string[], controlNumber?: string, cefr = 'A2') {
+  async function makeUser(email: string, name: string, roleNames: string[], controlNumber?: string, cefr = 'A2', institutionId?: string) {
     return prisma.user.create({
       data: {
-        email, name, passwordHash, controlNumber,
+        email, name, passwordHash, controlNumber, institutionId,
         profile: { create: { cefrCurrent: cefr, cefrInitial: cefr } },
         ...(roleNames.length ? { userRoles: { create: roleNames.map(r => ({ role: { connect: { name: r } } })) } } : {}),
       },
     })
   }
 
-  const coordinator = await makeUser('coord@t.mx', 'Coord T', ['STUDENT', 'COORDINADOR'])
-  const maestro = await makeUser('maestro@t.mx', 'Maestro T', ['STUDENT', 'MAESTRO'], undefined, 'C1')
-  const alumno = await makeUser('alumno@t.mx', 'Alumno T', ['STUDENT'], 'AX-T-001')
-  const other = await makeUser('other@t.mx', 'Other T', ['STUDENT'])
   const inst = await prisma.institution.create({
     data: { name: 'Inst Test', verificationCode: 'AX-T-INST', status: 'VERIFIED', verifiedAt: new Date() },
   })
+  // El coordinador y el maestro pertenecen a la institucion: sin esa afiliacion la
+  // guarda de aislamiento rechazaria con razon cualquier grupo creado sobre ella.
+  const coordinator = await makeUser('coord@t.mx', 'Coord T', ['STUDENT', 'COORDINADOR'], undefined, 'A2', inst.id)
+  const maestro = await makeUser('maestro@t.mx', 'Maestro T', ['STUDENT', 'MAESTRO'], undefined, 'C1', inst.id)
+  const alumno = await makeUser('alumno@t.mx', 'Alumno T', ['STUDENT'], 'AX-T-001', 'A2', inst.id)
+  const other = await makeUser('other@t.mx', 'Other T', ['STUDENT'], undefined, 'A2', inst.id)
   return { coordinatorId: coordinator.id, maestroId: maestro.id, alumnoId: alumno.id, otherId: other.id, institutionId: inst.id }
 }
 
@@ -193,7 +196,7 @@ describe('service de grupos (R25)', () => {
   })
 })
 
-// ===================== R26 — fase 2: instituciones, métricas, importación masiva =====================
+// R26 — instituciones, métricas e importación masiva
 
 describe('R26 — instituciones escolares', () => {
   test('createInstitution nace PENDING con código AX-INST-XXXXXX; nombre inválido rechazado', async () => {
@@ -416,5 +419,219 @@ describe('R26 — registro con número de control e institución', () => {
     })
     const notVerified = await registerUser({ email: 'otro3@t.mx', password: 'ClaveSegura#123', institutionCode: pendingInst.verificationCode })
     expect(notVerified).toEqual({ ok: false, error: expect.stringContaining('no es válido') })
+  })
+})
+
+// ---------------------------------------------------------------- altas con rol + edicion de grupo
+
+describe('altas de usuarios con rol (panel de coordinacion)', () => {
+  test('crea alumno/maestro/coordinador con UN solo rol y el resto del alta intacto', async () => {
+    const f = await seedFixture()
+
+    const student = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'nuevo.alumno@t.mx', password: 'ClaveSegura#123', name: 'Nuevo Alumno', role: 'STUDENT',
+    })
+    expect(student).toEqual({ ok: true, userId: expect.any(String) })
+
+    const created = await prisma.user.findUniqueOrThrow({
+      where: { email: 'nuevo.alumno@t.mx' },
+      include: { userRoles: { include: { role: true } }, profile: true, subscriptions: true },
+    })
+    // exactamente un rol: STUDENT, sin arrastrar roles previos
+    expect(created.userRoles.map(r => r.role.name)).toEqual(['STUDENT'])
+    // el alta reutiliza registerUser: perfil y suscripcion inicial existen
+    expect(created.profile).not.toBeNull()
+    expect(created.subscriptions.length).toBe(1)
+
+    const maestro = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'nuevo.maestro@t.mx', password: 'ClaveSegura#123', name: 'Nuevo Maestro', role: 'MAESTRO',
+    })
+    expect(maestro.ok).toBe(true)
+    const maestroRoles = await prisma.userRole.findMany({
+      where: { user: { email: 'nuevo.maestro@t.mx' } }, include: { role: true },
+    })
+    expect(maestroRoles.map(r => r.role.name)).toEqual(['MAESTRO'])
+
+    const coordinador = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'nuevo.coord@t.mx', password: 'ClaveSegura#123', name: 'Nuevo Coordinador', role: 'COORDINADOR',
+    })
+    expect(coordinador.ok).toBe(true)
+  })
+
+  test('correo repetido o contrasena debil → error real, sin cuenta a medias', async () => {
+    const f = await seedFixture()
+    const dup = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['COORDINADOR'],
+      email: 'ALUMNO@t.mx', password: 'ClaveSegura#123', name: 'Duplicado', role: 'STUDENT',
+    })
+    expect(dup.ok).toBe(false)
+    if (!dup.ok) expect(dup.error).toContain('No se pudo crear la cuenta')
+
+    const weak = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['COORDINADOR'],
+      email: 'debil@t.mx', password: '123', name: 'Debil', role: 'STUDENT',
+    })
+    expect(weak.ok).toBe(false)
+    expect(await prisma.user.count({ where: { email: 'debil@t.mx' } })).toBe(0)
+  })
+
+  test('cambio de rol: un usuario mantiene un unico rol', async () => {
+    const f = await seedFixture()
+    const changed = await setUserRole({ actorId: f.coordinatorId, userId: f.alumnoId, role: 'MAESTRO' })
+    expect(changed.ok).toBe(true)
+    const roles = await prisma.userRole.findMany({ where: { userId: f.alumnoId }, include: { role: true } })
+    expect(roles.map(r => r.role.name)).toEqual(['MAESTRO'])
+  })
+
+  test('nadie cambia su propio rol: ni a ADMIN ni a un rol inferior', async () => {
+    const f = await seedFixture()
+    const up = await setUserRole({ actorId: f.coordinatorId, userId: f.coordinatorId, role: 'ADMIN' })
+    expect(up.ok).toBe(false)
+    if (!up.ok) expect(up.error).toContain('tu propio rol')
+
+    const down = await setUserRole({ actorId: f.coordinatorId, userId: f.coordinatorId, role: 'STUDENT' })
+    expect(down.ok).toBe(false)
+
+    // el rol vigente del coordinador no se vio alterado por los intentos
+    const roles = await prisma.userRole.findMany({ where: { userId: f.coordinatorId }, include: { role: true } })
+    expect(roles.map(r => r.role.name).sort()).toEqual(['COORDINADOR', 'STUDENT'])
+  })
+
+  test('rol inexistente: se rechaza ANTES de crear la cuenta (sin cuentas a medias)', async () => {
+    const f = await seedFixture()
+    await prisma.role.deleteMany({ where: { name: 'MAESTRO' } })
+
+    const res = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'rol.inexistente@t.mx', password: 'ClaveSegura#123', name: 'Rol Inexistente', role: 'MAESTRO',
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toContain('no existe en el sistema')
+
+    // La cuenta NO debe existir: antes se registraba y luego fallaba el rol.
+    expect(await prisma.user.count({ where: { email: 'rol.inexistente@t.mx' } })).toBe(0)
+  })
+
+  test('un coordinador sin ADMIN no puede dar de alta coordinadores', async () => {
+    const f = await seedFixture()
+    const res = await createUserWithRole({
+      actorId: f.otherId, actorRoles: ['STUDENT'],
+      email: 'coord.impropio@t.mx', password: 'ClaveSegura#123', name: 'Coord Impropio', role: 'COORDINADOR',
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toContain('permiso')
+    expect(await prisma.user.count({ where: { email: 'coord.impropio@t.mx' } })).toBe(0)
+  })
+})
+
+describe('afiliacion institucional del alta (documento rector 3.2 / 3.6)', () => {
+  test('el usuario creado hereda la institucion del actor; institucion invalida o pendiente se rechaza', async () => {
+    const f = await seedFixture()
+    const coordinator = await prisma.user.findUniqueOrThrow({ where: { id: f.coordinatorId } })
+    await prisma.user.update({ where: { id: coordinator.id }, data: { institutionId: f.institutionId } })
+
+    const alumno = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'afiliado@t.mx', password: 'ClaveSegura#123', name: 'Alumno Afiliado', role: 'STUDENT',
+      institutionId: f.institutionId,
+    })
+    expect(alumno.ok).toBe(true)
+
+    const created = await prisma.user.findUniqueOrThrow({ where: { email: 'afiliado@t.mx' } })
+    expect(created.institutionId).toBe(f.institutionId)
+
+    // Sin institucion: el alta sigue funcionando, pero el usuario queda sin afiliacion
+    const libre = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'libre@t.mx', password: 'ClaveSegura#123', name: 'Sin Afiliacion', role: 'STUDENT',
+    })
+    expect(libre.ok).toBe(true)
+    const libreRow = await prisma.user.findUniqueOrThrow({ where: { email: 'libre@t.mx' } })
+    expect(libreRow.institutionId).toBeNull()
+
+    // Institucion inexistente → error antes de crear la cuenta
+    const missing = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'fantasma@t.mx', password: 'ClaveSegura#123', name: 'Fantasma', role: 'STUDENT',
+      institutionId: 'no-existe',
+    })
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.error).toContain('Institución no encontrada')
+    expect(await prisma.user.count({ where: { email: 'fantasma@t.mx' } })).toBe(0)
+
+    // Institucion PENDING → se rechaza: sólo las verificadas afilian
+    const pending = await createInstitution({ requestedById: f.coordinatorId, name: 'Institucion Pendiente' })
+    if (!pending.ok) throw new Error('setup falló')
+    const pend = await createUserWithRole({
+      actorId: f.coordinatorId, actorRoles: ['STUDENT', 'COORDINADOR'],
+      email: 'pendiente@t.mx', password: 'ClaveSegura#123', name: 'En Pendiente', role: 'STUDENT',
+      institutionId: pending.institutionId,
+    })
+    expect(pend.ok).toBe(false)
+    if (!pend.ok) expect(pend.error).toContain('aún no está verificada')
+    expect(await prisma.user.count({ where: { email: 'pendiente@t.mx' } })).toBe(0)
+  })
+
+  test('aislamiento por institucion: un coordinador ajeno no alcanza grupos de otra institucion', async () => {
+    const f = await seedFixture()
+    const otherInst = await prisma.institution.create({
+      data: { name: 'Institucion Ajena', verificationCode: 'AX-T-OTRA', status: 'VERIFIED', verifiedAt: new Date() },
+    })
+
+    // La afiliacion debe existir antes de crear: la guarda de aislamiento rechaza
+    // un grupo sobre una institucion que no pertenece al actor.
+    await prisma.user.update({ where: { id: f.coordinatorId }, data: { institutionId: f.institutionId } })
+    await prisma.user.update({ where: { id: f.otherId }, data: { institutionId: otherInst.id } })
+
+    const mine = await createGroup({ coordinatorId: f.coordinatorId, name: 'Grupo Propio', institutionId: f.institutionId })
+    if (!mine.ok) throw new Error('setup falló')
+    const foreign = await createGroup({ coordinatorId: f.otherId, name: 'Grupo Ajeno', institutionId: otherInst.id })
+    if (!foreign.ok) throw new Error('setup falló')
+
+    // El listado sigue siendo por ownership (coordinador creador). El aislamiento
+    // institucional se comprueba en las operaciones que multiplican acceso: un
+    // coordinador no puede sembrar grupos en instituciones ajenas ni leer métricas
+    // de grupos que no coordina.
+    const asCoord = await listGroupsForUser(f.coordinatorId, ['COORDINADOR'])
+    expect(asCoord.map(g => g.id)).toContain(mine.groupId)
+    expect(asCoord.map(g => g.id)).not.toContain(foreign.groupId)
+
+    const foreignAccess = await getGroupMetrics({ userId: f.coordinatorId, roles: ['COORDINADOR'], groupId: foreign.groupId })
+    expect(foreignAccess.ok).toBe(false)
+    if (!foreignAccess.ok) expect(foreignAccess.error).toContain('coordinador')
+
+    const foreignMutate = await renameGroup({ coordinatorId: f.coordinatorId, groupId: foreign.groupId, name: 'Intento Ajeno' })
+    expect(foreignMutate.ok).toBe(false)
+
+    const foreignDelete = await deleteGroup({ coordinatorId: f.coordinatorId, groupId: foreign.groupId })
+    expect(foreignDelete.ok).toBe(false)
+
+    // La marca institucional no altera el grupo ajeno
+    const unchanged = await prisma.group.findUniqueOrThrow({ where: { id: foreign.groupId } })
+    expect(unchanged.name).toBe('Grupo Ajeno')
+  })
+})
+
+describe('edicion de grupo (PATCH)', () => {
+  test('renombra y rechaza nombres invalidos o de otro coordinador', async () => {
+    const f = await seedFixture()
+    const created = await createGroup({ coordinatorId: f.coordinatorId, name: 'Grupo Original', institutionId: null })
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+
+    const renamed = await renameGroup({ coordinatorId: f.coordinatorId, groupId: created.groupId, name: '  B1 · Ventas LATAM  ' })
+    expect(renamed.ok).toBe(true)
+    const after = await prisma.group.findUniqueOrThrow({ where: { id: created.groupId } })
+    expect(after.name).toBe('B1 · Ventas LATAM')
+
+    const short = await renameGroup({ coordinatorId: f.coordinatorId, groupId: created.groupId, name: 'x' })
+    expect(short).toEqual({ ok: false, error: expect.stringContaining('2 y 80') })
+
+    const foreign = await renameGroup({ coordinatorId: f.otherId, groupId: created.groupId, name: 'Intento ajeno' })
+    expect(foreign.ok).toBe(false)
+    if (!foreign.ok) expect(foreign.error).toContain('Sólo el coordinador')
   })
 })
