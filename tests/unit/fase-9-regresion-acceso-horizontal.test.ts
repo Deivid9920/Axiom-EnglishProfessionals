@@ -34,7 +34,7 @@ async function creaUsuario(nombre: string, institutionId: string | null, rol?: s
   const user = await prisma.user.create({
     data: {
       email,
-      passwordHash: await hashPassword('Clave-12345-f9r'),
+      passwordHash: await hashPassword('test-password-f9r-synthetic-0000'),
       name: nombre,
       institutionId,
       emailVerifiedAt: new Date(),

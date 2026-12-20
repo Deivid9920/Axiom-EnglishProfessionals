@@ -38,7 +38,7 @@ async function creaCoordinador(nombre: string, institutionId: string) {
   const user = await prisma.user.create({
     data: {
       email,
-      passwordHash: await hashPassword('Clave-12345-f9'),
+      passwordHash: await hashPassword('test-password-f9-synthetic-0000'),
       name: nombre,
       institutionId,
       emailVerifiedAt: new Date(),
@@ -85,7 +85,7 @@ describe('Aislamiento entre instituciones', () => {
       actorId: coordA.id,
       actorRoles: ['COORDINADOR'],
       email: `${id('infiltrado')}@f9.mx`,
-      password: 'Clave-12345-f9',
+      password: 'test-password-f9-synthetic-0000',
       name: 'Infiltrado',
       role: 'STUDENT',
       institutionId: b.id,
@@ -112,7 +112,7 @@ describe('Aislamiento entre instituciones', () => {
     const intruso = await prisma.user.create({
       data: {
         email: `${id('intruso')}@f9.mx`,
-        passwordHash: await hashPassword('Clave-12345-f9'),
+        passwordHash: await hashPassword('test-password-f9-synthetic-0000'),
         name: 'Intruso',
         institutionId: inst.id,
       },
@@ -153,7 +153,7 @@ describe('Solicitudes de incorporacion entre instituciones', () => {
     const alumno = await prisma.user.create({
       data: {
         email: `${id('alumno')}@f9.mx`,
-        passwordHash: await hashPassword('Clave-12345-f9'),
+        passwordHash: await hashPassword('test-password-f9-synthetic-0000'),
         name: 'Alumno F9',
         institutionId: a.id,
       },
