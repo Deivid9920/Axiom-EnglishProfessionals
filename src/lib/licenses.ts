@@ -240,10 +240,12 @@ export async function approveEnrollmentRequest(opts: {
     const licenseId = await c.$transaction(async cliente => {
       // Bloqueo del cupo: se cuenta otra vez dentro de la transacción y, en
       // motores que lo admiten, se toma la institucion con bloqueo de fila
-      // antes de contar. SQLite serializa escritores por si solo; PostgreSQL no,
-      // y dos transacciones concurrentes leerian el mismo conteo y ambas
-      // escribirian, sobreasignando la plaza. FOR UPDATE no es valido en SQLite,
-      // de modo que el bloqueo se emite solo cuando el motor lo soporta.
+      // antes de contar. SQLite serializa escritores por si solo, pero varias
+      // transacciones pueden leer el mismo conteo antes de que cualquiera
+      // escriba, por lo que se adquiere un bloqueo de escritura explícito en
+      // la fila de la institucion antes de leer el cupo. PostgreSQL usa
+      // FOR UPDATE; SQLite no lo soporta, así que se emite un UPDATE ficticio
+      // que adquiere el bloqueo de escritura y serializa las transacciones.
       const isPostgres = motor === 'postgres'
       let cupo: number | null = null
       if (isPostgres) {
@@ -251,6 +253,14 @@ export async function approveEnrollmentRequest(opts: {
           SELECT "seatsContracted" FROM "Institution" WHERE "id" = ${opts.actorInstitutionId} FOR UPDATE`
         cupo = fila[0]?.seatsContracted ?? null
       } else {
+        // Adquirir bloqueo de escritura en la institucion para serializar
+        // transacciones concurrentes en SQLite. Un UPDATE que no cambia ningun
+        // valor no adquiere bloqueo de escritura, por lo que se actualiza
+        // updatedAt para forzar el bloqueo y serializar las transacciones.
+        await cliente.$queryRawUnsafe(
+          `UPDATE "Institution" SET "updatedAt" = datetime('now') WHERE "id" = ?`,
+          opts.actorInstitutionId,
+        )
         const inst = await cliente.institution.findUnique({
           where: { id: opts.actorInstitutionId },
           select: { seatsContracted: true },
