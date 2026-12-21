@@ -11,7 +11,7 @@ import { type PlanCode } from '@/lib/types'
 //      computeRenewalNotice alimenta los recordatorios de vencimiento (R29-c)
 // R30: computeRenewalAnchor generalizada (también renovación mensual al fin de periodo,
 //      con guard por plan); ./renewal añade el ciclo de cobro automático + avisos (R30-a/b)
-export { PLAN_CONFIG, ANNUAL_ANCHORS, resolvePlanAndCadence, computeAnnualBonusDays, ANNUAL_BONUS_CAP_DAYS, computeRenewalAnchor, computeRenewalNotice, RENEWAL_NOTICE_THRESHOLDS } from './plans'
+export { PLAN_CONFIG, ANNUAL_ANCHORS, resolvePlanAndCadence, computeAnnualBonusDays, ANNUAL_BONUS_CAP_DAYS, computeRenewalAnchor, computeRenewalNotice, RENEWAL_NOTICE_THRESHOLDS, COMMERCIAL_CADENCES, CADENCE_LENGTH_DAYS, commercialAmountForCadence, isCommercialCadence, isSelectableCadence, type CommercialCadence, type BillingCadence, type LegacyCadence } from './plans'
 export { runRenewalCycle, RENEWAL_GRACE_DAYS } from './renewal'
 export type { RenewalCycleResult } from './renewal'
 import { PLAN_CONFIG, resolvePlanAndCadence, computeAnnualBonusDays, computeRenewalAnchor } from './plans'

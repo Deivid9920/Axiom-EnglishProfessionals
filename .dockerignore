@@ -1,0 +1,55 @@
+# Lista blanca mental: se copia lo que el build necesita, nada más.
+# Objetivo: imagen reproducible, sin secretos, sin datos locales, sin artefacts.
+
+# Dependencias y salidas de build (se regeneran dentro del builder)
+node_modules
+.next
+out
+build
+dist
+dist-release
+coverage
+
+# Secretos y configuración local: NUNCA dentro de la imagen
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.z-ai-config
+.claude
+session-files
+
+# Bases de datos y almacenamiento de usuario (contienen hashes, correos, pagos)
+db
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+storage
+
+# Versión y artefactos locales
+.git
+.github
+tests
+test-results
+playwright-report
+mini-services
+docs
+scripts
+download
+ImagenesReferenciaIslasModelos3D
+*.pdf
+*.docx
+
+# Registros y temporales
+*.log
+*.tmp
+*.bak
+*.orig
+.npm-debug*
+Dockerfile
+.dockerignore
+worklog.md

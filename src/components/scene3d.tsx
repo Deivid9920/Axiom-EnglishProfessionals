@@ -549,10 +549,13 @@ export function Mascot3D({ size = 62, mood = 'idle', onFail }: { size?: number; 
     let t = 0
     let last = performance.now()
     let current: THREE.AnimationAction | null = null
+    let lastRender = 0 // opcion 10.3: throttle - 60 fps en gesto, 30 fps en reposo
 
     const tick = () => {
       raf = requestAnimationFrame(tick)
       const now = performance.now()
+      // opcion 10.3: con la pestaña oculta no hay razon para consumir GPU.
+      if (document.hidden) { last = now; return }
       const dt = Math.min((now - last) / 1000, 0.05)
       last = now
       if (reduced) {
@@ -564,7 +567,11 @@ export function Mascot3D({ size = 62, mood = 'idle', onFail }: { size?: number; 
       t += dt
       const m = moodRef.current
       // selección de clip por mood (crossfade suave; R17 conserva sus moods)
-      const want = (m === 'wave' && acts.wave) || (m === 'party' && acts.party) || acts.idle
+      // Fase IX (opcion 10.4): happy/surprise/doubt reutilizan clips existentes
+      // (happy -> run corto, surprise -> attack con sobresalto, doubt -> idle lento).
+      const want =
+        (m === 'wave' && acts.wave) || (m === 'party' && acts.party) ||
+        (m === 'happy' && acts.party) || (m === 'surprise' && acts.wave) || acts.idle
       if (mixer && want) {
         if (current !== want) {
           if (current?.isRunning()) current.fadeOut(0.22)
@@ -572,6 +579,9 @@ export function Mascot3D({ size = 62, mood = 'idle', onFail }: { size?: number; 
           if (want === acts.wave) { want.setLoop(THREE.LoopRepeat, Infinity); want.timeScale = 0.85 }
           if (want === acts.party) { want.setLoop(THREE.LoopRepeat, Infinity); want.timeScale = 1.15 }
           if (want === acts.idle) { want.setLoop(THREE.LoopRepeat, Infinity); want.timeScale = 1 }
+          // tempo por mood: los clips se comparten entre moods
+          if (want === acts.party) want.timeScale = m === 'happy' ? 0.7 : 1.15
+          if (want === acts.wave) want.timeScale = m === 'surprise' ? 1.35 : 0.85
           current = want
         }
         mixer.update(dt)
@@ -586,11 +596,20 @@ export function Mascot3D({ size = 62, mood = 'idle', onFail }: { size?: number; 
         gry = Math.sin(t * 4.2) * 0.24
       }
       if (m === 'cheer') { grz = Math.sin(t * 3.6) * 0.12; gy += 0.02 }
+      // Fase IX (opcion 10.4): gesticulacion de los tres estados nuevos
+      if (m === 'happy') { gy += Math.abs(Math.sin(t * 3.4)) * 0.06; grz = Math.sin(t * 2.2) * 0.05 }
+      if (m === 'surprise') { gy += Math.abs(Math.sin(t * 9)) * 0.16; grz = 0.06 }
+      if (m === 'doubt') { gry = Math.sin(t * 1.1) * 0.34; grz = -0.04 }
       const k = Math.min(dt * 9, 1)
       root.position.y += (gy - root.position.y) * k
       root.rotation.z += (grz - root.rotation.z) * k
       root.rotation.y += (gry - root.rotation.y) * k
-      renderer.render(scene, camera)
+      // El gesto necesita fluidez; el idle basta a 30 fps (mitad de GPU).
+      const idleish = want === acts.idle
+      if (now - lastRender >= (idleish ? 33 : 16)) {
+        lastRender = now
+        renderer.render(scene, camera)
+      }
     }
     raf = requestAnimationFrame(tick)
 

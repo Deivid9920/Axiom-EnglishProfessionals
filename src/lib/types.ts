@@ -32,6 +32,14 @@ export const PERMISSIONS = [
   'institutions.verify',
   // R28 — revocación de documentos emitidos (sólo ADMIN)
   'documents.revoke',
+  // Alta de usuarios con rol (ADMIN y COORDINADOR: alumnos, maestros, coordinadores)
+  'users.create',
+  // Membresías y licencias institucionales (Fase 5 del documento rector):
+  // gestión de plazas, solicitudes de incorporación y aprobación de bajas.
+  'licenses.manage',
+  'enrollment.request',
+  'enrollment.review',
+  'institution.members.read',
   // Admin
   'admin.users.read',
   'admin.users.write',
@@ -87,6 +95,10 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
       'groups.progress.read',
       'institutions.verify',
       'documents.revoke',
+      'users.create',
+      'licenses.manage',
+      'enrollment.review',
+      'institution.members.read',
       'admin.users.read',
       'admin.users.write',
       'admin.plans.read',
@@ -117,6 +129,10 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'groups.read',
     'groups.manage',
     'groups.progress.read',
+    'users.create',
+    'licenses.manage',
+    'enrollment.review',
+    'institution.members.read',
     'system.events.emit',
   ],
   // R25 — Maestro: observación de sólo lectura de los grupos donde participa (sin gestión)
@@ -134,6 +150,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'billing.payments.read',
     'groups.read',
     'groups.progress.read',
+    'enrollment.review',
+    'institution.members.read',
     'system.events.emit',
   ],
 }

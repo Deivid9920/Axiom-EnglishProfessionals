@@ -9,6 +9,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { MS, Loader2 } from '@/components/icons'
+import EntitlementsPanel from '@/components/entitlements-panel'
 import { computeRenewalNotice, type RenewalLevel } from '@/lib/billing/plans'
 
 interface SubscriptionLike {
@@ -476,6 +477,9 @@ export default function PlansView({ subscription, onUpdated }: { subscription: S
           </div>
         </div>
       )}
+
+        {/* Fase 10.5 — estado real del acceso, leido del backend (no recalculado aqui). */}
+        <EntitlementsPanel />
 
       <p className="text-xs text-[var(--color-muted-navy)] text-center">Pagos procesados por Mercado Pago · Modo sandbox · Sin cobros reales</p>
 

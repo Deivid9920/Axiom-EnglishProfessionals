@@ -17,12 +17,22 @@ import { useEffect, useRef, useState } from 'react'
 import {
   getIslandAssetForModule,
   getIslandTheme2D,
-  type IslandAssetSpec,
 } from '@/lib/world/overworld2d-themes'
 import { AXI_MASCOT_DATA_URI } from '@/lib/world/axi-mascot-svg'
 import { BLOCK_LABELS, COURSE_MODULES, type CourseModule } from '@/lib/books/modules'
 import type { ScenePhase } from '@/lib/world/configs'
 import { MS } from '@/components/icons'
+import { axiReactionFor, axiReactionOffset, AXI_REACTION_MS, MASCOT_EVENT, type AxiReactionKind, type MascotEventDetail } from '@/lib/world/mascot'
+import {
+  islandPier,
+  islandPlacement,
+  nodePointsOnRoad,
+  pierConnector,
+  seaRouteBetween,
+  seaRoutePointAt,
+  type IslandPier,
+  type SeaRoute,
+} from '@/lib/world/islands'
 
 export interface Overworld2DNode {
   id: string
@@ -65,43 +75,75 @@ const ISLAND_STRIDE_X = 1920
 const BASE_Y_CENTER = 440
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
 
-function islandPlacement(index1Based: number) {
-  const i = index1Based - 1
-  const cx = 760 + i * ISLAND_STRIDE_X
-  // Ligero vaivén vertical orgánico para que parezca un archipiélago real
-  const offsets = [0, -85, 65, -55, 80, -70, 55, -80, 60, -30]
-  const cy = BASE_Y_CENTER + (offsets[i % offsets.length] || 0)
-  return { cx, cy }
+// Dibuja el muelle de la isla: tablones, pilotes y farolillo. Es el punto fijo
+// de atraque del barco y el destino del tramo final del camino dentro de la
+// isla, así que se dibuja con el mismo lenguaje visual que los nodos.
+function buildPier(PIXI: typeof import('pixi.js'), pier: IslandPier) {
+  const wrap = new PIXI.Container()
+  wrap.position.set(pier.x, pier.y)
+
+  // Sombra del muelle sobre el agua
+  const shadow = new PIXI.Graphics()
+  shadow.ellipse(0, 12, 46, 12)
+  shadow.fill({ color: 0x2d2a26, alpha: 0.22 })
+  wrap.addChild(shadow)
+
+  // Plataforma de tablones en perspectiva
+  const deck = new PIXI.Graphics()
+  deck.poly([-40, 0, 40, 0, 34, 10, -34, 10])
+  deck.fill(0xb98a5e)
+  deck.stroke({ width: 2.6, color: 0x2d2a26 })
+  deck.moveTo(-36, 3)
+  deck.lineTo(36, 3)
+  deck.stroke({ width: 1.6, color: 0x6b4a2e, alpha: 0.75 })
+  deck.moveTo(-34, 6)
+  deck.lineTo(34, 6)
+  deck.stroke({ width: 1.6, color: 0x6b4a2e, alpha: 0.6 })
+  wrap.addChild(deck)
+
+  // Pilotes clavados en el mar
+  ;[-26, -8, 12, 30].forEach((px, i) => {
+    const post = new PIXI.Graphics()
+    post.roundRect(px - 2.4, 4 + (i % 2) * 3, 4.8, 14 + (i % 2) * 5, 2)
+    post.fill(0x6b4a2e)
+    post.stroke({ width: 1.8, color: 0x2d2a26 })
+    wrap.addChild(post)
+  })
+
+  // Farolillo del muelle (luz cálida, animada con el ticker)
+  const lamp = new PIXI.Graphics()
+  lamp.moveTo(30, -2)
+  lamp.lineTo(30, -30)
+  lamp.stroke({ width: 2.4, color: 0x2d2a26 })
+  lamp.poly([24, -30, 36, -30, 30, -40])
+  lamp.fill(0xe9b83e)
+  lamp.stroke({ width: 2, color: 0x2d2a26 })
+  wrap.addChild(lamp)
+
+  return { wrap, lamp }
 }
 
-function sampleRoadPoints(
-  asset: IslandAssetSpec,
-  cx: number,
-  cy: number,
-  count: number,
-  flipX?: boolean,
-): { x: number; y: number }[] {
-  const waypoints = asset.roadWaypoints
-  if (count <= 0) return []
-  const left = cx - asset.width * 0.5
-  const top = cy - asset.height * 0.5
-  const mapX = (nx: number) => left + (flipX ? 1 - nx : nx) * asset.width
-  const mapY = (ny: number) => top + ny * asset.height
-  if (count === 1) {
-    return [{ x: mapX(waypoints[0][0]), y: mapY(waypoints[0][1]) }]
-  }
-  const out: { x: number; y: number }[] = []
-  const lastIdx = waypoints.length - 1
-  for (let i = 0; i < count; i++) {
-    const t = (i / (count - 1)) * lastIdx
-    const i0 = Math.floor(t)
-    const i1 = Math.min(lastIdx, i0 + 1)
-    const frac = t - i0
-    const nx = waypoints[i0][0] + (waypoints[i1][0] - waypoints[i0][0]) * frac
-    const ny = waypoints[i0][1] + (waypoints[i1][1] - waypoints[i0][1]) * frac
-    out.push({ x: mapX(nx), y: mapY(ny) })
-  }
-  return out
+// Etiqueta flotante del muelle: «Barco a Isla N» (o «Meta final» en la última)
+function buildPierLabel(PIXI: typeof import('pixi.js'), text: string) {
+  const label = new PIXI.Container()
+  const plate = new PIXI.Graphics()
+  const w = Math.max(96, text.length * 6.2 + 20)
+  plate.roundRect(-w / 2, -13, w, 26, 13)
+  plate.fill({ color: 0xfaf3e7, alpha: 0.94 })
+  plate.stroke({ width: 2, color: 0x2d2a26 })
+  label.addChild(plate)
+  const t = new PIXI.Text({
+    text,
+    style: {
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: 10.5,
+      fontWeight: 'bold',
+      fill: '#2D2A26',
+    },
+  })
+  t.anchor.set(0.5)
+  label.addChild(t)
+  return label
 }
 
 // Carga estándar vía HTMLImageElement (evita Web Workers blob: bloqueados por CSP)
@@ -341,19 +383,42 @@ export function Overworld2D({
     if (!host) return
 
     let appInstance: import('pixi.js').Application | null = null
+        // Fase IX (opcion 10.4): reaccion pura del sprite de Axi (mundo 2D).
+        // Vive en el ambito del efecto para poder registrar y retirar el listener
+        // desde el cleanup, igual que el resto de recursos de Pixi.
+        type AxiSpriteState = {
+          sprite: import('pixi.js').Sprite
+          baseY: number
+          react?: { kind: AxiReactionKind; startedAt: number }
+        }
+        let axiSpriteRef: AxiSpriteState | null = null
+        const onAxiCue = (e: Event) => {
+          if (!axiSpriteRef) return
+          const kind = axiReactionFor((e as CustomEvent<MascotEventDetail>).detail?.event)
+          if (kind) axiSpriteRef.react = { kind, startedAt: performance.now() }
+        }
+        window.addEventListener(MASCOT_EVENT, onAxiCue)
 
     const init = async () => {
       const PIXI = await import('pixi.js')
+      // CSP de producción (sin 'unsafe-eval': src/proxy.ts) + Pixi v8:
+      // el punto de entrada oficial sustituye la comprobación que exige eval.
+      // Sin él, el mundo 2D falla al montar sólo en producción.
+      await import('pixi.js/unsafe-eval')
       if (disposed || !hostRef.current) return
 
       const app = new PIXI.Application()
+      // La fase la decide la hora del dispositivo del usuario (lib/world/scene.ts):
+      // de dia o en tarde sale el Sol; de noche (a partir de las 19:00) la Luna.
       const isNight = phase === 'night'
       const isDusk = phase === 'dusk'
       const isDawn = phase === 'dawn'
 
-      const skyTopCol = isNight ? 0x16243d : isDusk ? 0x695985 : isDawn ? 0xbcd3e2 : theme.skyTop
-      const oceanMidCol = isNight ? 0x1e3352 : isDusk ? 0x706c8f : isDawn ? 0x9ec4cf : theme.oceanMid
-      const oceanBotCol = isNight ? 0x15253d : isDusk ? 0x4b5373 : isDawn ? 0x74a3b5 : theme.oceanBottom
+      // Paleta del espacio exterior: fondo oscuro, independiente del bioma
+      // (el planeta con las islas flota en el espacio, no bajo un cielo de dia)
+      const skyTopCol = 0x060912
+      const oceanMidCol = 0x0a1024
+      const oceanBotCol = 0x04060f
 
       await app.init({
         resizeTo: host,
@@ -377,17 +442,60 @@ export function Overworld2D({
       app.canvas.style.cursor = 'grab'
 
       // =====================================================================
-      // CAPA 0: CIELO Y OCÉANO INFINITO (fijo al viewport, sin contornos cuadrados)
+      // CAPA 0: ESPACIO EXTERIOR (fondo oscuro, estrellas, Sol/Luna en orbita)
       // =====================================================================
+      // El planeta con las islas flota en el espacio: fondo oscuro con estrellas
+      // que parpadean despacio, y el Sol o la Luna detras del mundo girando en
+      // una orbita lenta.
       const skyOceanLayer = new PIXI.Container()
       app.stage.addChild(skyOceanLayer)
 
       const skyBg = new PIXI.Graphics()
       const orbG = new PIXI.Graphics()
       const starsG = new PIXI.Graphics()
-      skyOceanLayer.addChild(skyBg, starsG, orbG)
+      const nebulaG = new PIXI.Graphics()
+      skyOceanLayer.addChild(skyBg, nebulaG, starsG, orbG)
 
-      const drawViewportBackdrop = () => {
+      // En la ISLA no hay Sol ni Luna: el astro orbitando es exclusivo de la
+      // pantalla del planeta. Aqui el cielo es espacio de fondo y, de noche,
+      // estrellas; de dia queda despejado para que la isla reciba luz plena.
+
+      // Estrellas: fijas al viewport (no al mundo) para que el cielo no se
+      // desplace con la camara. Reparto deterministico y parpadeo LENTO.
+      // Estrellas: fijas al viewport (no al mundo) para que el cielo no se
+      // desplace con la camara. Reparto deterministico y parpadeo LENTO. Solo
+      // se ven de noche; de dia el cielo de la isla queda despejado.
+      const stars: { x: number; y: number; r: number; baseA: number; sp: number; ph: number }[] = []
+      const seedStars = () => {
+        const vw = app.screen.width || 1100
+        const vh = app.screen.height || 620
+        stars.length = 0
+        for (let i = 0; i < 140; i++) {
+          const fx = ((i * 173 + 41) % 10007) / 10007
+          const fy = ((i * 271 + 97) % 9973) / 9973
+          stars.push({
+            x: fx * vw,
+            // sesgo hacia arriba: el cielo estrellado vive en la mitad alta
+            y: fy * fy * (vh * 0.78),
+            r: 0.8 + ((i * 7) % 3) * 0.55,
+            baseA: 0.28 + ((i * 13) % 5) * 0.13,
+            // parpadeo lento: ciclos de ~3-7 s
+            sp: 0.55 + ((i * 11) % 7) * 0.17,
+            ph: (i % 11) * 0.6,
+          })
+        }
+      }
+      seedStars()
+
+      // Reloj propio del cielo: el fondo espacial late con su propio tiempo y no
+      // depende del contador del ticker (que se declara mas abajo), para poder
+      // repintarlo antes de que el ticker arranque. Solo alimenta el parpadeo
+      // de las estrellas: la isla no tiene astro en orbita.
+      let skyClock = 0
+
+      // Fondo estatico del espacio: gradiente y nebulosas. Se dibuja una sola vez
+      // por cambio de tamano; el ticker sólo redibuja lo que se mueve.
+      const drawStaticSpace = () => {
         const vw = app.screen.width || 1100
         const vh = app.screen.height || 620
 
@@ -406,46 +514,89 @@ export function Overworld2D({
         skyBg.rect(0, 0, vw, vh)
         skyBg.fill(grad)
 
-        orbG.clear()
-        const orbX = vw * 0.86
-        const orbY = vh * 0.14
-        const orbColor = isNight ? 0xf2ebd9 : isDusk ? 0xffb36b : 0xffe9a6
-        orbG.circle(orbX, orbY, 54)
-        orbG.fill({ color: orbColor, alpha: isNight ? 0.12 : 0.22 })
-        orbG.circle(orbX, orbY, 26)
-        orbG.fill({ color: orbColor, alpha: isNight ? 0.35 : 0.45 })
+        // Nebulosas suaves: dos manchas de color muy tenue que dan profundidad
+        // al espacio sin competir con las islas ni con los nodos.
+        nebulaG.clear()
+        nebulaG.circle(vw * 0.22, vh * 0.2, Math.min(vw, vh) * 0.3)
+        nebulaG.fill({ color: 0x1b2a5e, alpha: 0.16 })
+        nebulaG.circle(vw * 0.8, vh * 0.62, Math.min(vw, vh) * 0.34)
+        nebulaG.fill({ color: 0x2a1b4e, alpha: 0.12 })
+      }
 
+      // Parpadeo de estrellas: lo único que cambia cada frame. Se mantiene
+      // separado del fondo estatico para no recalcular el gradiente ni las
+      // nebulosas 60 veces por segundo.
+      const drawSkyMotion = () => {
+        const vw = app.screen.width || 1100
+        const vh = app.screen.height || 620
+
+        // Cielo de la isla: estrellas solo de noche. Sin Sol ni Luna (eso es
+        // exclusivo de la pantalla del planeta), asi los nodos y la isla se ven
+        // con luz de dia cuando corresponde.
         starsG.clear()
         if (isNight) {
-          for (let s = 0; s < 42; s++) {
-            const sx = (((s * 173 + 47) % 1000) / 1000) * vw
-            const sy = (((s * 97 + 23) % 1000) / 1000) * (vh * 0.46)
-            starsG.circle(sx, sy, 1.2 + (s % 3) * 0.5)
-            starsG.fill({ color: 0xfaf3e7, alpha: 0.35 + (s % 4) * 0.12 })
+          for (const st of stars) {
+            const tw = 0.62 + 0.38 * Math.sin(skyClock * st.sp + st.ph)
+            starsG.circle(st.x, st.y, st.r)
+            starsG.fill({ color: 0xfaf3e7, alpha: st.baseA * tw })
           }
         }
+        // Sin astro en la isla: el Sol/Luna pertenece a la pantalla del planeta.
+        orbG.clear()
+      }
+
+      const drawViewportBackdrop = () => {
+        drawStaticSpace()
+        drawSkyMotion()
       }
       drawViewportBackdrop()
 
-      const oceanWaves: { g: import('pixi.js').Graphics; baseX: number; phase: number; amp: number }[] = []
+      // Oceano con vida: crestas pequeñas y rápidas más marejadas grandes y
+      // lentas. Van por detrás del mundo (skyOceanLayer), así que ninguna
+      // tapa islas ni nodos; la marejada además corre a otra velocidad y lee
+      // profundidad.
+      const oceanWaves: {
+        g: import('pixi.js').Graphics
+        baseY: number
+        phase: number
+        ampX: number
+        speed: number
+        bobAmp: number
+        bobSpeed: number
+      }[] = []
       const wavesLayer = new PIXI.Container()
-      skyOceanLayer.addChild(wavesLayer)
-      for (let i = 0; i < 28; i++) {
+      const swellLayer = new PIXI.Container()
+      skyOceanLayer.addChild(wavesLayer, swellLayer)
+      const spanX = Math.max(320, app.screen.width || 1200)
+      const spanY = Math.max(240, app.screen.height || 700)
+      for (let i = 0; i < 34; i++) {
+        const isSwell = i % 3 === 0
         const wg = new PIXI.Graphics()
-        const wx = (i * 191 + 40) % 1600
-        const wy = (i * 117 + 70) % 820
         wg.moveTo(0, 0)
-        wg.quadraticCurveTo(14, -5, 28, 0)
-        wg.quadraticCurveTo(42, -5, 56, 0)
-        wg.stroke({
-          width: 2.2,
-          color: theme.waveColor,
-          alpha: isNight ? 0.14 : 0.3,
-          cap: 'round',
-        })
+        if (isSwell) {
+          wg.quadraticCurveTo(24, -9, 48, 0)
+          wg.quadraticCurveTo(72, 9, 96, 0)
+          wg.stroke({ width: 2.4, color: theme.waveColor, alpha: isNight ? 0.1 : 0.22, cap: 'round' })
+        } else {
+          wg.quadraticCurveTo(14, -5, 28, 0)
+          wg.quadraticCurveTo(42, -5, 56, 0)
+          wg.stroke({ width: 2.2, color: theme.waveColor, alpha: isNight ? 0.14 : 0.3, cap: 'round' })
+        }
+        const wx = 40 + ((i * 137 + 40) % Math.max(1, Math.round(spanX + 120)))
+        const wy = 36 + ((i * 91 + 60) % Math.max(1, Math.round(spanY - 60)))
         wg.position.set(wx, wy)
-        wavesLayer.addChild(wg)
-        oceanWaves.push({ g: wg, baseX: wx, phase: i * 0.7, amp: 8 + (i % 3) * 4 })
+        ;(isSwell ? swellLayer : wavesLayer).addChild(wg)
+        oceanWaves.push({
+          g: wg,
+          baseY: wy,
+          phase: i * 0.7,
+          ampX: 5 + (i % 3) * 3,
+          // Oleaje lento y tranquilo: la cresta avanza despacio.
+          speed: (isSwell ? 6 : 9) + (i % 4) * 2,
+          bobAmp: isSwell ? 3 : 2,
+          // Sube y baja con calma, sin oleaje nervioso.
+          bobSpeed: isSwell ? 0.22 : 0.32,
+        })
       }
 
       // =====================================================================
@@ -491,70 +642,62 @@ export function Overworld2D({
       }
 
       // Capas independientes del mundo
+      // Fase VIII §9.3: nubes y aves van en una capa de FONDO, detrás de las
+      // islas y de los nodos. Antes iban al frente y podían tapar carteles y
+      // destinos; ahora sólo ambientan y dan profundidad.
+      const skyBackdropLayer = new PIXI.Container()
       const routesLayer = new PIXI.Container()
       const islandsLayer = new PIXI.Container()
       const nodesLayer = new PIXI.Container()
       const shipLayer = new PIXI.Container()
-      const skyForegroundLayer = new PIXI.Container()
-      world.addChild(routesLayer, islandsLayer, nodesLayer, shipLayer, skyForegroundLayer)
+      world.addChild(skyBackdropLayer, routesLayer, islandsLayer, nodesLayer, shipLayer)
 
       const foams: import('pixi.js').Graphics[] = []
       const pulseRings: import('pixi.js').Graphics[] = []
       const floatArrows: { obj: import('pixi.js').Graphics; baseY: number }[] = []
       const nodePositions = new Map<string, { x: number; y: number }>()
-      let axiSpriteRef: { sprite: import('pixi.js').Sprite; baseY: number } | null = null
 
       // =====================================================================
       // RUTAS MARÍTIMAS ENTRE LAS 10 ISLAS (curvas punteadas en el mar)
+      // Salen del muelle de una isla y entran en el muelle de la siguiente.
       // =====================================================================
-      interface SeaRoute {
-        fromIndex: number
-        toIndex: number
-        p0: { x: number; y: number }
-        ctrl: { x: number; y: number }
-        p1: { x: number; y: number }
+      interface SeaRouteDraw extends SeaRoute {
         unlocked: boolean
       }
-      const seaRoutes: SeaRoute[] = []
+      const seaRoutes: SeaRouteDraw[] = []
+
+      // Muelles: uno por isla. Todos miran hacia la isla siguiente (la última
+      // no tiene vecina, así que su muelle queda a la derecha): el barco
+      // nunca navega hacia la isla que ya dejó atrás.
+      const pierOf = new Map<number, IslandPier>()
+      COURSE_MODULES.forEach(m => {
+        const asset = getIslandAssetForModule(m.index)
+        pierOf.set(m.index, islandPier(m.index, asset, 'right'))
+      })
 
       for (let i = 0; i < COURSE_MODULES.length - 1; i++) {
         const modA = COURSE_MODULES[i]
         const modB = COURSE_MODULES[i + 1]
-        const posA = islandPlacement(modA.index)
-        const posB = islandPlacement(modB.index)
-        const assetA = getIslandAssetForModule(modA.index)
-        const assetB = getIslandAssetForModule(modB.index)
         const stateA = getModState(modA)
         const stateB = getModState(modB)
 
-        const p0 = { x: posA.cx + assetA.width * 0.42, y: posA.cy + 145 }
-        const p1 = { x: posB.cx - assetB.width * 0.42, y: posB.cy + 145 }
-        const ctrl = {
-          x: (p0.x + p1.x) * 0.5,
-          y: Math.max(p0.y, p1.y) + 95,
-        }
+        const route = seaRouteBetween(
+          modA.index,
+          pierOf.get(modA.index) as IslandPier,
+          modB.index,
+          pierOf.get(modB.index) as IslandPier,
+        )
         const routeActive = stateA.completed || stateB.unlocked
-        seaRoutes.push({
-          fromIndex: modA.index,
-          toIndex: modB.index,
-          p0,
-          ctrl,
-          p1,
-          unlocked: routeActive,
-        })
+        seaRoutes.push({ ...route, unlocked: routeActive })
 
-        // Dibujar línea punteada marítima estilo mapa pirata / Cuphead
+        // Línea punteada marítima estilo mapa pirata / Cuphead
         const rg = new PIXI.Graphics()
         const segments = 22
         for (let s = 0; s < segments; s += 2) {
           const t0 = s / segments
           const t1 = Math.min(1, (s + 0.85) / segments)
-          const ptAt = (t: number) => ({
-            x: (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * ctrl.x + t * t * p1.x,
-            y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * ctrl.y + t * t * p1.y,
-          })
-          const a = ptAt(t0)
-          const b = ptAt(t1)
+          const a = seaRoutePointAt(route, t0)
+          const b = seaRoutePointAt(route, t1)
           rg.moveTo(a.x, a.y)
           rg.lineTo(b.x, b.y)
           rg.stroke({
@@ -602,6 +745,15 @@ export function Overworld2D({
           sprite.height = asset.height
           if (modTheme.flipX) sprite.scale.x = -Math.abs(sprite.scale.x)
 
+          // Fase VIII §9.3: halo cálido detrás de la isla abierta para que
+          // el destino vigente se lea de un vistazo en el archipiélago.
+          if (isSelected) {
+            const halo = new PIXI.Graphics()
+            halo.ellipse(0, 26, asset.width * 0.5, asset.height * 0.5)
+            halo.fill({ color: 0xe9b83e, alpha: isNight ? 0.1 : 0.16 })
+            islandWrap.addChildAt(halo, 1)
+          }
+
           const cm = new PIXI.ColorMatrixFilter()
           if (isLocked) {
             cm.desaturate()
@@ -612,6 +764,9 @@ export function Overworld2D({
             if (modTheme.saturation !== 0) cm.saturate(modTheme.saturation, true)
             const phaseBrightness = isNight ? 0.86 : isDusk ? 0.94 : modTheme.brightness
             if (phaseBrightness !== 1) cm.brightness(phaseBrightness, true)
+            // Fase VIII §9.3: las islas que no son la abierta se alejan
+            // visualmente (profundidad); la vigente conserva el color completo.
+            if (!isSelected) cm.saturate(-0.12, true)
           }
           sprite.filters = [cm]
           islandWrap.addChild(sprite)
@@ -665,6 +820,22 @@ export function Overworld2D({
         islandSub.position.set(0, plateY + 11)
         islandWrap.addChild(islandSub)
 
+        // Fase VIII §9.2 — indicador de progreso REAL del módulo bajo su
+        // cartel. Misma fuente de verdad que el mundo 3D (allModulesStatus viene
+        // de /api/adaptive/plan): aquí no se calcula ni se duplica progreso.
+        const pctReal = st.total > 0 ? Math.round((st.done / st.total) * 100) : 0
+        const barW = 168
+        const barY = plateY + 27
+        const bar = new PIXI.Graphics()
+        bar.roundRect(-barW / 2, barY, barW, 9, 4.5)
+        bar.fill({ color: isLocked ? 0x6f6f6f : 0xdccdb4, alpha: 0.92 })
+        if (pctReal > 0) {
+          bar.roundRect(-barW / 2, barY, Math.max(7, (barW * pctReal) / 100), 9, 4.5)
+          bar.fill({ color: st.completed ? 0x14a085 : 0x6b8e6a })
+        }
+        bar.stroke({ width: 1.5, color: isLocked ? 0xd8d8d8 : 0x2d2a26, alpha: 0.5 })
+        islandWrap.addChild(bar)
+
         // Si NO es la isla actualmente abierta, toda la isla es clicable (entrar o vista previa gris)
         if (!isSelected) {
           islandWrap.eventMode = 'static'
@@ -692,13 +863,30 @@ export function Overworld2D({
           })
         }
 
+        // Muelle de la isla: atraque fijo del barco y destino del tramo final
+        // del camino dentro de la isla (último nodo → muelle → siguiente isla).
+        const nextInLoop = COURSE_MODULES.find(m => m.index === mod.index + 1) ?? null
+        const pier = pierOf.get(mod.index)
+        if (pier) {
+          const pierArt = buildPier(PIXI, { x: pier.x - cx, y: pier.y - cy, side: pier.side })
+          islandWrap.addChild(pierArt.wrap)
+          if (isSelected) {
+            const pierLabel = buildPierLabel(
+              PIXI,
+              nextInLoop ? `Barco a Isla ${ROMAN[nextInLoop.index - 1]}` : 'Meta final del recorrido',
+            )
+            pierLabel.position.set(pier.x - cx, pier.y - cy - 58)
+            islandWrap.addChild(pierLabel)
+          }
+        }
+
         islandsLayer.addChild(islandWrap)
 
         // =====================================================================
         // NIVELES + MASCOTA AXI SOSTENIENDO EL NIVEL ACTUAL (en la isla activa)
         // =====================================================================
         if (isSelected) {
-          const pts = sampleRoadPoints(asset, cx, cy, nodes.length, modTheme.flipX)
+          const pts = nodePointsOnRoad(asset, cx, cy, nodes.length, modTheme.flipX)
 
           // Camino punteado entre los 14 medallones
           const pathG = new PIXI.Graphics()
@@ -860,6 +1048,44 @@ export function Overworld2D({
 
             nodesLayer.addChild(container)
           })
+
+          // Tramo final del recorrido: del ultimo nodo al muelle, donde espera
+          // el barco. Cierra el sentido del camino: recorres la isla y acabas
+          // embarcando. Usa el mismo punteado que el camino de nodos.
+          const lastPt = pts[pts.length - 1]
+          const activePier = pierOf.get(mod.index)
+          if (lastPt && activePier) {
+            const legs = pierConnector(lastPt, { x: activePier.x, y: activePier.y, side: activePier.side })
+            const finalG = new PIXI.Graphics()
+            legs.forEach(leg => {
+              for (let k = 0; k < leg.length - 1; k++) {
+                const a = leg[k]
+                const b = leg[k + 1]
+                const dist = Math.hypot(b.x - a.x, b.y - a.y)
+                const steps = Math.max(3, Math.floor(dist / 16))
+                for (let s = 0; s < steps; s += 2) {
+                  const t0 = s / steps
+                  const t1 = Math.min(1, (s + 1) / steps)
+                  const x0 = a.x + (b.x - a.x) * t0
+                  const y0 = a.y + (b.y - a.y) * t0
+                  const x1 = a.x + (b.x - a.x) * t1
+                  const y1 = a.y + (b.y - a.y) * t1
+                  finalG.moveTo(x0, y0)
+                  finalG.lineTo(x1, y1)
+                  finalG.stroke({ width: 6, color: 0x2d2a26, alpha: 0.4, cap: 'round' })
+                  finalG.moveTo(x0, y0)
+                  finalG.lineTo(x1, y1)
+                  finalG.stroke({
+                    width: 3.4,
+                    color: nodes.every(n => n.state === 'done') ? 0xe9b83e : modTheme.pathColor,
+                    alpha: 0.9,
+                    cap: 'round',
+                  })
+                }
+              }
+            })
+            nodesLayer.addChild(finalG)
+          }
         }
       })
 
@@ -870,11 +1096,16 @@ export function Overworld2D({
       shipLayer.addChild(ship)
 
       const activeRoute = seaRoutes.find(r => r.fromIndex === moduleInfo.index) || null
-      const activePos = islandPlacement(moduleInfo.index)
-      const activeAsset = getIslandAssetForModule(moduleInfo.index)
+      // El barco atraca SIEMPRE en el muelle de la isla activa (nunca en un
+      // punto arbitrario del oceano): zarpa de ahi y a ahi regresa.
+      const activePier = pierOf.get(moduleInfo.index) as IslandPier
+      // El barco atraca en el mar, NO sobre el muelle: se desplaza hacia el
+      // lado de agua y hacia abajo, de modo que se vea flotando en el oleaje y
+      // no montado encima del puente.
+      const waterSide = activePier.side === 'left' ? -1 : 1
       const dockedPos = activeRoute
-        ? activeRoute.p0
-        : { x: activePos.cx + activeAsset.width * 0.42, y: activePos.cy + 145 }
+        ? { x: activeRoute.p0.x, y: activeRoute.p0.y + 26 }
+        : { x: activePier.x + waterSide * 54, y: activePier.y + 34 }
 
       // Si el módulo actual ya se completó, el barco zarpa desde Isla N hacia Isla N+1
       let shipProgress = 0
@@ -890,7 +1121,8 @@ export function Overworld2D({
       // =====================================================================
       const totalArchipelagoW = 760 + COURSE_MODULES.length * ISLAND_STRIDE_X
       const clouds: { g: import('pixi.js').Graphics; speed: number }[] = []
-      for (let c = 0; c < 18; c++) {
+      // Fase VIII §9.3: menos nubes y más altas: ambiente, no invasión.
+      for (let c = 0; c < 12; c++) {
         const cl = new PIXI.Graphics()
         // Nube estilo cartoon Cuphead con contorno tinta cacao y relleno crema
         cl.circle(0, 2, 24)
@@ -904,8 +1136,8 @@ export function Overworld2D({
         cl.circle(51, 1, 20)
         cl.circle(26, 8, 18)
         cl.fill({ color: 0xfaf3e7, alpha: isNight ? 0.25 : 0.94 })
-        cl.position.set(c * 1100 + 80, -35 + (c % 3) * 58)
-        skyForegroundLayer.addChild(cl)
+        cl.position.set(c * 1450 + 80, -95 + (c % 3) * 44)
+        skyBackdropLayer.addChild(cl)
         clouds.push({ g: cl, speed: 7 + (c % 3) * 4 })
       }
 
@@ -916,9 +1148,9 @@ export function Overworld2D({
         bg.quadraticCurveTo(-3, -4, 0, 0)
         bg.quadraticCurveTo(3, -4, 7, 2)
         bg.stroke({ width: 2, color: isNight ? 0xd9e4f0 : 0x2d2a26, alpha: 0.5, cap: 'round' })
-        const by = 45 + (b % 4) * 55
+        const by = -70 + (b % 4) * 48
         bg.position.set(220 + b * 1550, by)
-        skyForegroundLayer.addChild(bg)
+        skyBackdropLayer.addChild(bg)
         birds.push({ g: bg, speed: 20 + (b % 3) * 5, baseY: by, phase: b * 1.4 })
       }
 
@@ -932,7 +1164,9 @@ export function Overworld2D({
       let dragging = false
       let dragStart = { x: 0, y: 0, wx: 0, wy: 0 }
 
+      let focusedIdx = moduleInfo.index
       const focusIsland = (modIdx: number) => {
+        focusedIdx = modIdx
         const vw = app.screen.width || 1100
         const vh = app.screen.height || 620
         const { cx, cy } = islandPlacement(modIdx)
@@ -952,7 +1186,20 @@ export function Overworld2D({
       world.position.set(targetX, targetY)
 
       app.renderer.on('resize', () => {
-        drawViewportBackdrop()
+        // Las estrellas se reparten por el viewport: al cambiar el tamano se
+        // recalculan para no dejar franjas sin cielo ni estrellas solapadas.
+        seedStars()
+        drawStaticSpace()
+        drawSkyMotion()
+        // El encuadre depende del viewport: si no se recalcula, cualquier cambio
+        // de tamano (girar el telefono, abrir o cerrar la barra lateral, el
+        // teclado en pantalla) deja la isla activa y sus nodos fuera de vista.
+        // Reenfocar la isla vigente mantiene el camino y sus niveles siempre
+        // visibles sin que el usuario tenga que buscarlos arrastrando.
+        focusIsland(focusedIdx)
+        scale = targetScale
+        world.scale.set(scale)
+        world.position.set(targetX, targetY)
       })
 
       app.stage.eventMode = 'static'
@@ -1019,24 +1266,56 @@ export function Overworld2D({
         const dt = ticker.deltaMS / 1000
         elapsed += dt
 
+        // Cielo espacial: el cuerpo celeste avanza por su orbita y las estrellas
+        // parpadean despacio. Va antes del encuadre para que el fondo no dependa
+        // de la camara (es espacio, no suelo).
+        // El cielo espacial late con su propio tempo
+        skyClock += dt
+        // Sólo se redibuja lo que se mueve (las estrellas de noche).
+        drawSkyMotion()
+
         scale += (targetScale - scale) * Math.min(1, dt * 9)
         world.scale.set(scale)
         world.x += (targetX - world.x) * Math.min(1, dt * 9)
         world.y += (targetY - world.y) * Math.min(1, dt * 9)
 
-        // Olas oceánicas
+        // Olas oceánicas: la cresta viaja, sube y baja y cambia de relieve, para que
+        // el mar no seea una textura quieta.
+        const waveSpan = (app.screen.width || 1200) + 160
         oceanWaves.forEach(w => {
-          w.g.x = w.baseX + Math.sin(elapsed * 0.9 + w.phase) * w.amp
+          w.g.x += w.speed * dt
+          if (w.g.x > waveSpan) w.g.x = -140
+          const t = elapsed * w.bobSpeed + w.phase
+          w.g.y = w.baseY + Math.sin(t) * w.bobAmp
+          w.g.x += Math.sin(t * 0.8) * w.ampX * 0.2
+          w.g.scale.y = 1 + Math.sin(t * 1.3) * 0.1
+          w.g.alpha = 0.75 + Math.sin(t * 0.9) * 0.18
         })
 
-        // Espuma costera
-        const foamS = 1 + Math.sin(elapsed * 1.4) * 0.008
-        foams.forEach(f => f.scale.set(foamS))
+        // Espuma costera: dos anillos contrapuestos (respiración de la orilla)
+        const foamS = 1 + Math.sin(elapsed * 0.5) * 0.006
+        const foamS2 = 1 + Math.sin(elapsed * 0.5 + Math.PI) * 0.009
+        foams.forEach((f, i) => f.scale.set(i % 2 === 0 ? foamS : foamS2))
 
         // Animación suave de la mascota Axi sosteniendo el nivel actual
         if (axiSpriteRef) {
-          axiSpriteRef.sprite.y = axiSpriteRef.baseY + Math.sin(elapsed * 3.0) * 2.4
-          axiSpriteRef.sprite.rotation = Math.sin(elapsed * 2.4) * 0.035
+                  // base: bob suave permanente (intacto)
+                  let ay = axiSpriteRef.baseY + Math.sin(elapsed * 3.0) * 2.4
+                  let arot = Math.sin(elapsed * 2.4) * 0.035
+                  // Fase IX (opcion 10.4): reaccion a un evento REAL del aprendizaje
+                  const react = axiSpriteRef.react
+                  if (react) {
+                    const progress = (performance.now() - react.startedAt) / AXI_REACTION_MS[react.kind]
+                    if (progress >= 1) {
+                      axiSpriteRef.react = undefined
+                    } else {
+                      const off = axiReactionOffset(progress, react.kind)
+                      ay += off.dy
+                      arot += off.rot
+                    }
+                  }
+                  axiSpriteRef.sprite.y = ay
+                  axiSpriteRef.sprite.rotation = arot
         }
 
         // Pulso del nivel actual
@@ -1121,8 +1400,9 @@ export function Overworld2D({
       disposed = true
       cameraApiRef.current = null
       if (appInstance) {
-        appInstance.destroy(true, { children: true })
-        appInstance = null
+        window.removeEventListener(MASCOT_EVENT, onAxiCue)
+      appInstance.destroy(true, { children: true })
+              appInstance = null
       }
     }
   }, [moduleInfo.code, phase, nodesSignature, statusSignature, isCurrentCompleted])

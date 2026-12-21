@@ -13,8 +13,10 @@ const db = new PrismaClient()
 
 // Roles & Permissions
 const ROLES_DATA = [
-  { name: 'STUDENT', description: 'Default user role — access to learning modules only' },
-  { name: 'ADMIN', description: 'Full system access' },
+  { name: 'STUDENT', description: 'Alumno — acceso a los módulos de aprendizaje' },
+  { name: 'COORDINADOR', description: 'Coordinador — gestiona grupos, instituciones y altas de usuarios' },
+  { name: 'MAESTRO', description: 'Maestro — observa el progreso de sus grupos (sólo lectura)' },
+  { name: 'ADMIN', description: 'Administrador — acceso total al panel y a la plataforma' },
 ]
 
 const PERMISSIONS_DATA = [
@@ -38,6 +40,10 @@ const PERMISSIONS_DATA = [
   { key: 'billing.subscriptions.write', description: 'Modify subscriptions' },
   { key: 'billing.payments.read', description: 'Read own payments' },
   // Admin
+  { key: 'groups.read', description: 'Read groups where the user participates' },
+  { key: 'groups.manage', description: 'Create and manage groups and members' },
+  { key: 'groups.progress.read', description: 'Read progress of group members' },
+  { key: 'users.create', description: 'Create users with a role' },
   { key: 'admin.users.read', description: 'List all users' },
   { key: 'admin.users.write', description: 'Modify users' },
   { key: 'admin.plans.read', description: 'Read plans' },

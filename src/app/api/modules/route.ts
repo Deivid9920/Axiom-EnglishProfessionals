@@ -10,6 +10,12 @@ import { logger } from '@/lib/observability'
 import { rateLimiter } from '@/lib/security/rate-limiter'
 import '@/lib/agents/agents'  // side-effect: registers all 5 agents + event subscribers
 
+const PROFESSIONAL_STUDIO_MODES = new Set([
+  'professional_writing',
+  'interview_sim',
+  'meeting_sim',
+])
+
 // Start a new learning session
 export async function POST(req: NextRequest) {
   const authCheck = await requirePermission('module.conversation.use')
@@ -47,8 +53,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: access.reason }, { status: 403 })
     }
   }
-  if (parse.data.module === 'text' && parse.data.mode === 'professional_writing') {
-    const access = await checkFeatureAccess(ctx.userId, 'ragEnabled')
+  if (PROFESSIONAL_STUDIO_MODES.has(parse.data.mode)) {
+    const access = await checkFeatureAccess(ctx.userId, 'professionalStudioEnabled')
     if (!access.allowed) {
       return NextResponse.json({ error: access.reason }, { status: 403 })
     }
@@ -170,6 +176,13 @@ export async function PUT(req: NextRequest) {
   }
   if (session.status !== 'active') {
     return NextResponse.json({ error: 'La sesión no está activa' }, { status: 400 })
+  }
+
+  if (PROFESSIONAL_STUDIO_MODES.has(session.mode)) {
+    const access = await checkFeatureAccess(ctx.userId, 'professionalStudioEnabled')
+    if (!access.allowed) {
+      return NextResponse.json({ error: access.reason }, { status: 403 })
+    }
   }
 
   // SECURITY: LLM rate limiting — 10 LLM calls per minute per user

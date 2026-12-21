@@ -252,6 +252,8 @@ export async function runRenewalCycle(opts?: {
   // ——— 1. RENOVACIONES: vencidas con autoRenew (primer intento) ———
   const dueSubs = await db.subscription.findMany({
     where: {
+      // 'frozen' no se cobra: la suscripcion pertenece a una afiliacion
+      // institucional activa (regla 4.1) y se restaura al liberar la licencia.
       status: { in: ['active', 'trialing'] },
       autoRenew: true,
       cancelAtPeriodEnd: false,

@@ -22,7 +22,7 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: file:./db/test.db
+      DATABASE_URL: file:./db/test.db?busy_timeout=30000
       JWT_SECRET: test-jwt-secret-for-vitest-only-32chars
       NODE_ENV: test
     steps:

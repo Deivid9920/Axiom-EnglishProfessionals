@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requirePermission } from '@/lib/auth'
+import { checkFeatureAccess } from '@/lib/billing'
 import { chatCompletion } from '@/lib/llm'
 import { logger } from '@/lib/observability'
 import { rateLimiter } from '@/lib/security/rate-limiter'
@@ -45,6 +46,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: authCheck.message }, { status: authCheck.status })
   }
   const { ctx } = authCheck
+
+  const access = await checkFeatureAccess(ctx.userId, 'professionalStudioEnabled')
+  if (!access.allowed) {
+    return NextResponse.json({ error: access.reason }, { status: 403 })
+  }
 
   let body: unknown
   try {

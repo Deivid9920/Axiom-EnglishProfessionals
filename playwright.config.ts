@@ -1,6 +1,12 @@
 import { defineConfig, devices } from '@playwright/test'
 import path from 'node:path'
 import { getOrCreateIsolatedTestDatabase } from './tests/test-database'
+import { loadDotEnv } from './tests/e2e/load-dot-env'
+
+// `playwright test` no inyecta `.env` (solo lo hace `bun run dev` dentro del servidor
+// que lanza el webServer). Sin esta carga, una variable necesaria para el servidor de
+// pruebas llegaria vacia y la suite mediria un comportamiento que no es el real.
+loadDotEnv()
 
 const testDatabase = getOrCreateIsolatedTestDatabase('e2e')
 

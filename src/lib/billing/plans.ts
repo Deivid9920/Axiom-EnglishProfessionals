@@ -11,6 +11,7 @@ export const PLAN_CONFIG: Record<PlanCode, {
   features: {
     maxSessionsPerMonth: number
     maxDocuments: number
+    professionalStudioEnabled: boolean
     ragEnabled: boolean
     voiceEnabled: boolean
     teamEnabled: boolean
@@ -25,6 +26,7 @@ export const PLAN_CONFIG: Record<PlanCode, {
     features: {
       maxSessionsPerMonth: 30,
       maxDocuments: 0,
+      professionalStudioEnabled: false,
       ragEnabled: false,
       voiceEnabled: false,
       teamEnabled: false,
@@ -39,6 +41,7 @@ export const PLAN_CONFIG: Record<PlanCode, {
     features: {
       maxSessionsPerMonth: 9999,  // unlimited
       maxDocuments: 50,
+      professionalStudioEnabled: true,
       ragEnabled: true,
       voiceEnabled: true,
       teamEnabled: false,
@@ -53,6 +56,7 @@ export const PLAN_CONFIG: Record<PlanCode, {
     features: {
       maxSessionsPerMonth: 9999,
       maxDocuments: 500,
+      professionalStudioEnabled: true,
       ragEnabled: true,
       voiceEnabled: true,
       teamEnabled: true,
@@ -67,6 +71,7 @@ export const PLAN_CONFIG: Record<PlanCode, {
     features: {
       maxSessionsPerMonth: 9999,
       maxDocuments: 9999,
+      professionalStudioEnabled: true,
       ragEnabled: true,
       voiceEnabled: true,
       teamEnabled: true,
@@ -78,6 +83,69 @@ export const PLAN_CONFIG: Record<PlanCode, {
 
 // Anclas de cotización anual (R24): precio mensual × 10 = «2 meses gratis».
 // Básico $1,990/año · Pro $3,990/año · Equipo $14,900/año · Enterprise desde $59,000/año.
+// Duraciones comerciales vigentes. El documento rector de membresías fija
+// mensual, trimestral y anual como únicos periodos activos de contratación. El
+// periodo semestral queda excluido del catálogo comercial: no se ofrece ni se
+// deriva implícitamente desde otro, de modo que no puede aparecer por accidente
+// en la interfaz ni en el registro de cobros.
+export const COMMERCIAL_CADENCES = ['monthly', 'quarterly', 'annual'] as const
+
+export type CommercialCadence = typeof COMMERCIAL_CADENCES[number]
+
+/**
+ * Tipo de cadencia persistido en `Subscription` y `Payment`. Admite una
+ * variante histórica `'semiannual'` que ningún flujo comercial produce ya:
+ * existe únicamente para que las suscraciones y los pagos con ese periodo
+ * conserven compatibilidad de lectura y renovación según sus condiciones
+ * originales, sin convertir su vigencia de forma automática (regla 4.9).
+ */
+export type LegacyCadence = 'semiannual'
+
+export type BillingCadence = CommercialCadence | LegacyCadence
+
+/** Vigencias por periodo, en días, para el cálculo de periodos de cobro. */
+export const CADENCE_LENGTH_DAYS: Record<CommercialCadence, number> = {
+  monthly: 30,
+  quarterly: 90,
+  annual: 365,
+}
+
+/** Devuelve true solo si el valor es un periodo comercial actualmente activo. */
+export function isCommercialCadence(value: string | null | undefined): value is CommercialCadence {
+  return value === 'monthly' || value === 'quarterly' || value === 'annual'
+}
+
+/**
+ * Determina si un periodo persistido sigue siendo contratable. El semestral
+ * continúa resolviéndose para no romper registros históricos, pero se marca
+ * como no disponible en el catálogo comercial activo.
+ */
+export function isSelectableCadence(value: string): value is CommercialCadence {
+  return isCommercialCadence(value)
+}
+
+/**
+ * Precio de un periodo comercial a partir del precio mensual de referencia.
+ *
+ * El anual conserva la regla vigente de «2 meses gratis» (mensual x 10). Los
+ * periodos sin precio aprobado devuelven `null` en lugar de un importe
+ * inventado: quien llame con una combinacion no cotizada recibira un error
+ * explicito y no un cobro incorrecto.
+ */
+export function commercialAmountForCadence(
+  monthlyPriceMxnCents: number,
+  cadence: string,
+): number | null {
+  switch (cadence) {
+    case 'monthly':
+      return monthlyPriceMxnCents
+    case 'annual':
+      return monthlyPriceMxnCents * 10
+    default:
+      return null
+  }
+}
+
 export const ANNUAL_ANCHORS: Record<PlanCode, number> = {
   basico: PLAN_CONFIG.basico.priceMxnCents * 10,       // 199000
   pro: PLAN_CONFIG.pro.priceMxnCents * 10,             // 399000
@@ -92,15 +160,24 @@ export const ANNUAL_ANCHORS: Record<PlanCode, number> = {
 export function resolvePlanAndCadence(
   amountMxnCents: number,
   storedCadence?: string | null,
-): { planCode: PlanCode; cadence: 'monthly' | 'annual' } | null {
+): { planCode: PlanCode; cadence: CommercialCadence } | null {
   // Orden de intentos: primero la cadence persistida en el Payment (fuente de verdad
   // desde R24); después la inferencia por monto para pagos previos sin cadence guardada.
-  const candidates: Array<'monthly' | 'annual'> =
+  const candidates: CommercialCadence[] =
     storedCadence === 'annual' ? ['annual', 'monthly']
     : storedCadence === 'monthly' ? ['monthly', 'annual']
+    // El trimestral es periodo comercial activo pero aun no tiene precio
+    // aprobado. Se intenta solo si el pago lo declara explicitamente, para que
+    // nunca se infiera 'monthly' a partir de un importe trimestral: eso
+    // cobraria un trimestre como si fuera un mes.
+    : storedCadence === 'quarterly' ? ['quarterly']
     : ['monthly', 'annual']
 
   for (const cadence of candidates) {
+    if (cadence !== 'monthly' && cadence !== 'annual') {
+      // Sin precio aprobado no hay monto de referencia que cuadre.
+      continue
+    }
     const monthlyEquiv = cadence === 'annual' ? Math.round(amountMxnCents / 10) : amountMxnCents
     const hit = (Object.entries(PLAN_CONFIG) as Array<[PlanCode, { priceMxnCents: number }]>)
       .find(([, c]) => c.priceMxnCents === monthlyEquiv)
@@ -138,7 +215,7 @@ export function computeAnnualBonusDays(opts: {
 // · upgrade a otro plan → ahora (mismo monto/cadence, plan distinto = alta nueva)
 // · suscripción previa ya expirada → ahora
 export function computeRenewalAnchor(opts: {
-  cadence: 'monthly' | 'annual'
+  cadence: CommercialCadence
   currentPeriodEnd?: Date | string | null
   currentCadence?: string | null
   currentPlanId?: string | null

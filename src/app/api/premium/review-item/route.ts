@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requirePermission } from '@/lib/auth'
+import { checkFeatureAccess } from '@/lib/billing'
 import crypto from 'crypto'
 
 // R20 — Puente Estudio Premium → Repasos (FSRS/SM-2): convierte una corrección
@@ -21,6 +22,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: authCheck.message }, { status: authCheck.status })
   }
   const { ctx } = authCheck
+
+  const access = await checkFeatureAccess(ctx.userId, 'professionalStudioEnabled')
+  if (!access.allowed) {
+    return NextResponse.json({ error: access.reason }, { status: 403 })
+  }
 
   let body: unknown
   try {

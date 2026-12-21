@@ -16,11 +16,15 @@ describe('Billing', () => {
     test('Básico has no RAG, no voice', () => {
       expect(PLAN_CONFIG.basico.features.ragEnabled).toBe(false)
       expect(PLAN_CONFIG.basico.features.voiceEnabled).toBe(false)
+      expect(PLAN_CONFIG.basico.features.professionalStudioEnabled).toBe(false)
     })
 
     test('Pro has RAG + voice', () => {
       expect(PLAN_CONFIG.pro.features.ragEnabled).toBe(true)
       expect(PLAN_CONFIG.pro.features.voiceEnabled).toBe(true)
+      expect(PLAN_CONFIG.pro.features.professionalStudioEnabled).toBe(true)
+      expect(PLAN_CONFIG.equipo.features.professionalStudioEnabled).toBe(true)
+      expect(PLAN_CONFIG.enterprise.features.professionalStudioEnabled).toBe(true)
     })
 
     test('Básico limits sessions per month', () => {
@@ -67,7 +71,31 @@ describe('Billing', () => {
       expect(access.reason).toContain('Pro')
     })
 
-    test('Pro user can access RAG', async () => {
+    test('Básico user cannot access the Professional Studio', async () => {
+      const user = await prisma.user.create({
+        data: {
+          email: 'basico-studio@example.com',
+          passwordHash: 'hash',
+          profile: { create: {} },
+        },
+      })
+      const basicoPlan = await prisma.plan.findUnique({ where: { code: 'basico' } })
+      await prisma.subscription.create({
+        data: {
+          userId: user.id,
+          planId: basicoPlan!.id,
+          status: 'active',
+          currentPeriodStart: new Date(),
+          currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        },
+      })
+
+      const access = await checkFeatureAccess(user.id, 'professionalStudioEnabled')
+      expect(access.allowed).toBe(false)
+      expect(access.reason).toContain('Pro')
+    })
+
+    test('Pro user can access RAG and the Professional Studio', async () => {
       const user = await prisma.user.create({
         data: {
           email: 'pro@example.com',
@@ -88,6 +116,8 @@ describe('Billing', () => {
 
       const access = await checkFeatureAccess(user.id, 'ragEnabled')
       expect(access.allowed).toBe(true)
+      const studioAccess = await checkFeatureAccess(user.id, 'professionalStudioEnabled')
+      expect(studioAccess.allowed).toBe(true)
     })
 
     test('Trial expired denies access', async () => {
