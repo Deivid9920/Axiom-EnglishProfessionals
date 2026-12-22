@@ -24,11 +24,26 @@ import { logger } from '@/lib/observability'
 /** Pausa y reanudacion son reversibles; la cancelacion no lo es. */
 export type AccionRemota = 'pausar' | 'reactivar'
 
+export const CODIGOS_ERROR_REMOTO = [
+  'mp_credentials_missing',
+  'mp_http_error',
+  'mp_status_missing',
+  'mp_status_mismatch',
+  'mp_invalid_response',
+  'mp_timeout',
+  'mp_network_error',
+  'executor_error',
+  'unknown_error',
+] as const
+
+export type CodigoErrorRemoto = typeof CODIGOS_ERROR_REMOTO[number]
+
 export interface ResultadoRemoto {
   ok: boolean
   /** Estado remoto informado por el proveedor tras la operacion. */
   estadoRemoto?: string
-  error?: string
+  codigoError?: CodigoErrorRemoto
+  httpStatus?: number
   /** La operacion no llego a ejecutarse por falta de credenciales. */
   omitida?: boolean
 }
@@ -54,8 +69,8 @@ export function suspensionRemotaDisponible(): boolean {
  * Envia la pausa o la reanudacion al proveedor.
  *
  * Idempotente por diseno: `paused` sobre una preapproval ya pausada devuelve el
- * mismo estado, de modo que un reintento no produce un efecto distinto. La
- * respuesta se devuelve tal cual para que el llamador decida con datos reales.
+ * mismo estado, de modo que un reintento no produce un efecto distinto. Solo se
+ * devuelve el estado esperado cuando el proveedor lo confirma explícitamente.
  *
  * `signal` acota el tiempo de espera. Sin el, una conexion colgada mantendria
  * ocupado al worker de la cola y retrasaria las operaciones de otros usuarios
@@ -64,22 +79,22 @@ export function suspensionRemotaDisponible(): boolean {
 export async function suspenderCobrosRemotos(
   preapprovalId: string,
   accion: AccionRemota,
-  opciones?: { signal?: AbortSignal },
+  opciones?: { signal?: AbortSignal; operationId?: string },
 ): Promise<ResultadoRemoto> {
   const accessToken = token()
   if (!accessToken) {
     logger.warn('billing.mp_suspension_omitted', {
-      preapproval_id: preapprovalId,
-      action: accion,
-      reason: 'missing_credentials',
+      ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+      error_code: 'mp_credentials_missing',
     })
-    return { ok: false, omitida: true, error: 'Credenciales de Mercado Pago no configuradas' }
+    return { ok: false, omitida: true, codigoError: 'mp_credentials_missing' }
   }
 
   const estado = accion === 'pausar' ? 'paused' : 'authorized'
 
+  let response: Response
   try {
-    const response = await fetch(`${MP_API_BASE}/preapproval/${preapprovalId}`, {
+    response = await fetch(`${MP_API_BASE}/preapproval/${preapprovalId}`, {
       method: 'PUT',
       ...(opciones?.signal ? { signal: opciones.signal } : {}),
       headers: {
@@ -88,43 +103,69 @@ export async function suspenderCobrosRemotos(
       },
       body: JSON.stringify({ status: estado }),
     })
-
-    const texto = await response.text()
-
-    if (!response.ok) {
-      // Una preapproval ya cancelada no admite pausa. Se propaga el estado del
-      // proveedor para que el llamador no interprete el fallo como exito.
-      logger.error('billing.mp_suspension_failed', {
-        preapproval_id: preapprovalId,
-        action: accion,
-        status: response.status,
-        body: texto.slice(0, 500),
-      })
-      return { ok: false, error: `Mercado Pago rechazo la operacion (${response.status})` }
-    }
-
-    let datos: { status?: string } = {}
-    try {
-      datos = texto ? JSON.parse(texto) : {}
-    } catch {
-      datos = {}
-    }
-
-    logger.info('billing.mp_suspension_applied', {
-      preapproval_id: preapprovalId,
-      action: accion,
-      remote_status: datos.status ?? estado,
-    })
-
-    return { ok: true, estadoRemoto: datos.status ?? estado }
-  } catch (error) {
+  } catch {
+    const codigoError = opciones?.signal?.aborted ? 'mp_timeout' : 'mp_network_error'
     logger.error('billing.mp_suspension_exception', {
-      preapproval_id: preapprovalId,
-      action: accion,
-      error: (error as Error).message,
+      ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+      http_status: null,
+      error_code: codigoError,
     })
-    return { ok: false, error: (error as Error).message }
+    return { ok: false, codigoError }
   }
+
+  if (!response.ok) {
+    logger.error('billing.mp_suspension_failed', {
+      ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+      http_status: response.status,
+      error_code: 'mp_http_error',
+    })
+    return { ok: false, codigoError: 'mp_http_error', httpStatus: response.status }
+  }
+
+  let datos: unknown
+  try {
+    datos = await response.json()
+  } catch {
+    logger.error('billing.mp_suspension_failed', {
+      ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+      http_status: response.status,
+      error_code: 'mp_invalid_response',
+    })
+    return { ok: false, codigoError: 'mp_invalid_response', httpStatus: response.status }
+  }
+
+  if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) {
+    logger.error('billing.mp_suspension_failed', {
+      ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+      http_status: response.status,
+      error_code: 'mp_invalid_response',
+    })
+    return { ok: false, codigoError: 'mp_invalid_response', httpStatus: response.status }
+  }
+
+  const estadoRemoto = 'status' in datos ? datos.status : undefined
+  if (typeof estadoRemoto !== 'string') {
+    logger.error('billing.mp_suspension_failed', {
+      ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+      http_status: response.status,
+      error_code: 'mp_status_missing',
+    })
+    return { ok: false, codigoError: 'mp_status_missing', httpStatus: response.status }
+  }
+  if (estadoRemoto !== estado) {
+    logger.error('billing.mp_suspension_failed', {
+      ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+      http_status: response.status,
+      error_code: 'mp_status_mismatch',
+    })
+    return { ok: false, codigoError: 'mp_status_mismatch', httpStatus: response.status }
+  }
+
+  logger.info('billing.mp_suspension_applied', {
+    ...(opciones?.operationId ? { operation_id: opciones.operationId } : {}),
+    http_status: response.status,
+  })
+  return { ok: true, estadoRemoto: estado, httpStatus: response.status }
 }
 
 /**

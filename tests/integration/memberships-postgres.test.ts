@@ -32,6 +32,14 @@ function etiqueta(prefijo: string): string {
   return `${prefijo}-${randomBytes(4).toString('hex')}`
 }
 
+function respuestaMercadoPago(init: RequestInit): Response {
+  const estado = (JSON.parse(String(init.body)) as { status: string }).status
+  return new Response(JSON.stringify({ status: estado }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
 /** Crea institucion, alumnos y solicitudes pendientes, y devuelve sus ids. */
 async function prepararEscenario(opts: {
   asientos: number
@@ -476,11 +484,7 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
     const fetchOriginal = globalThis.fetch
     globalThis.fetch = (async (url: any, init: any) => {
       llamadas.push({ url: String(url), init })
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ status: 'paused' }),
-      } as any
+      return respuestaMercadoPago(init)
     }) as typeof fetch
 
     // El mock de fetch y la credencial se mantienen activos mientras el
@@ -559,11 +563,7 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
     const fetchOriginal = globalThis.fetch
     globalThis.fetch = (async (url: any, init: any) => {
       llamadas.push({ url: String(url), init })
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ status: 'paused' }),
-      } as any
+      return respuestaMercadoPago(init)
     }) as typeof fetch
 
     let resultado: any
@@ -626,11 +626,7 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
     const fetchOriginal = globalThis.fetch
     globalThis.fetch = (async (url: any, init: any) => {
       llamadas.push({ url: String(url), init })
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ status: 'authorized' }),
-      } as any
+      return respuestaMercadoPago(init)
     }) as typeof fetch
 
     // El mock de fetch se mantiene activo durante el procesamiento del

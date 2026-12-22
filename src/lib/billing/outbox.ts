@@ -21,7 +21,12 @@
 
 import { db, type DbCliente } from '@/lib/db'
 import { logger } from '@/lib/observability'
-import { suspenderCobrosRemotos, type AccionRemota } from './suspension-remota'
+import {
+  CODIGOS_ERROR_REMOTO,
+  suspenderCobrosRemotos,
+  type AccionRemota,
+  type CodigoErrorRemoto,
+} from './suspension-remota'
 
 /**
  * Cliente minimo que necesita la cola. Se declara con Pick en lugar de exigir
@@ -37,7 +42,7 @@ export type EstadoOperacionRemota = 'pendiente' | 'procesando' | 'aplicada' | 'o
  * Calendario de reintentos en minutos, contado desde el fallo anterior.
  *
  * El calendario es acotado a proposito: una operacion que no se puede aplicar
- * tras venticuatro minutos de espera total no suele resolverse sola, y
+ * tras 86 minutos de espera total no suele resolverse sola, y
  * mantenerla en 'pendiente' para siempre ocultaria el problema. Al agotarse, la
  * fila queda 'fallida' y visible para reconciliacion manual o automatica.
  */
@@ -77,8 +82,6 @@ export interface OperacionRemotaEncolar {
   operacion: AccionRemota
   userId?: string | null
   subscriptionId?: string | null
-  /** Nota de contexto para depuracion; nunca contiene credenciales. */
-  nota?: string | null
 }
 
 /**
@@ -100,14 +103,12 @@ export async function encolarOperacionRemota(
       estado: 'pendiente',
       userId: op.userId ?? null,
       subscriptionId: op.subscriptionId ?? null,
-      ultimoError: op.nota ?? null,
+      ultimoError: null,
     },
     select: { id: true },
   })
   logger.info('billing.outbox_enqueued', {
     operacion_id: fila.id,
-    remote_ref: op.referenciaRemota,
-    action: op.operacion,
   })
   return fila.id
 }
@@ -180,8 +181,28 @@ export interface OutboxProcesoOpciones {
     id: string
     referenciaRemota: string
     operacion: AccionRemota
-  }) => Promise<{ ok: boolean; estadoRemoto?: string; error?: string; omitida?: boolean }>
+  }) => Promise<{
+    ok: boolean
+    estadoRemoto?: string
+    codigoError?: unknown
+    httpStatus?: number
+    omitida?: boolean
+  }>
   limite?: number
+}
+
+function esCodigoErrorRemoto(codigo: unknown): codigo is CodigoErrorRemoto {
+  return typeof codigo === 'string' && CODIGOS_ERROR_REMOTO.some(codigoValido => codigoValido === codigo)
+}
+
+function httpStatusSeguro(status: unknown): number | undefined {
+  return typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
+    ? status
+    : undefined
+}
+
+function errorOutbox(codigo: CodigoErrorRemoto, status?: number): string {
+  return status === undefined ? codigo : `http_${status}_${codigo}`
 }
 
 /**
@@ -201,8 +222,17 @@ export async function procesarOutboxRemoto(
   const ahora = opts.now ?? new Date()
   const ejecutor = opts.ejecutor ?? (async op => {
     const senal = AbortSignal.timeout(OUTBOX_REQUEST_TIMEOUT_MS)
-    const r = await suspenderCobrosRemotos(op.referenciaRemota, op.operacion, { signal: senal })
-    return { ok: r.ok, estadoRemoto: r.estadoRemoto, error: r.error, omitida: r.omitida }
+    const r = await suspenderCobrosRemotos(op.referenciaRemota, op.operacion, {
+      signal: senal,
+      operationId: op.id,
+    })
+    return {
+      ok: r.ok,
+      estadoRemoto: r.estadoRemoto,
+      codigoError: r.codigoError,
+      httpStatus: r.httpStatus,
+      omitida: r.omitida,
+    }
   })
 
   const resultado: OutboxProcesoResultado = {
@@ -215,18 +245,34 @@ export async function procesarOutboxRemoto(
   for (const fila of lote) {
     resultado.procesadas++
     const operacion = fila.operacion as AccionRemota
-    let salida: { ok: boolean; estadoRemoto?: string; error?: string; omitida?: boolean }
+    let salida: {
+      ok: boolean
+      estadoRemoto?: string
+      codigoError?: unknown
+      httpStatus?: number
+      omitida?: boolean
+    }
     try {
       salida = await ejecutor({
         id: fila.id,
         referenciaRemota: fila.referenciaRemota,
         operacion,
       })
-    } catch (error) {
+    } catch {
       // Un ejecutor que lanza (red, timeout) es un fallo como cualquier otro:
       // se trata abajo, nunca se propaga para no detener el resto del lote.
-      salida = { ok: false, error: (error as Error).message }
+      salida = { ok: false, codigoError: 'executor_error' }
     }
+
+    const estadoEsperado = operacion === 'pausar' ? 'paused' : 'authorized'
+    if (salida.ok && salida.estadoRemoto !== estadoEsperado) {
+      salida = {
+        ok: false,
+        codigoError: salida.estadoRemoto === undefined ? 'mp_status_missing' : 'mp_status_mismatch',
+        httpStatus: salida.httpStatus,
+      }
+    }
+    const httpStatus = httpStatusSeguro(salida.httpStatus)
 
     if (salida.ok) {
       await cliente.operacionRemota.updateMany({
@@ -242,7 +288,10 @@ export async function procesarOutboxRemoto(
       })
       resultado.aplicadas++
       logger.info('billing.outbox_applied', {
-        operacion_id: fila.id, remote_action: operacion, remote_status: salida.estadoRemoto ?? null,
+        operacion_id: fila.id,
+        remote_action: operacion,
+        attempt: fila.intentos + 1,
+        http_status: httpStatus ?? null,
       })
       continue
     }
@@ -252,11 +301,14 @@ export async function procesarOutboxRemoto(
       // propio) en lugar de 'fallida': no es un error del proveedor y no debe
       // consumir el calendario de reintentos, pero tampoco puede figurar como
       // aplicada. Queda registrada para que la reconciliacion la detecte.
+      const codigoError = esCodigoErrorRemoto(salida.codigoError)
+        ? salida.codigoError
+        : 'mp_credentials_missing'
       await cliente.operacionRemota.updateMany({
         where: { id: fila.id, estado: 'procesando' },
         data: {
           estado: 'omitida',
-          ultimoError: salida.error ?? 'omitida',
+          ultimoError: errorOutbox(codigoError, httpStatus),
           processedAt: ahora,
           claimedAt: null,
           nextRetryAt: null,
@@ -264,11 +316,15 @@ export async function procesarOutboxRemoto(
       })
       resultado.omitidas++
       logger.warn('billing.outbox_omitted', {
-        operacion_id: fila.id, remote_action: operacion, reason: salida.error ?? 'missing_credentials',
+        operacion_id: fila.id,
+        remote_action: operacion,
+        attempt: fila.intentos + 1,
+        error_code: codigoError,
       })
       continue
     }
 
+    const codigoError = esCodigoErrorRemoto(salida.codigoError) ? salida.codigoError : 'unknown_error'
     const siguiente = nextOutboxRetry(fila.intentos, ahora)
     if (siguiente.exhausted) {
       await cliente.operacionRemota.updateMany({
@@ -276,7 +332,7 @@ export async function procesarOutboxRemoto(
         data: {
           estado: 'fallida',
           intentos: fila.intentos + 1,
-          ultimoError: salida.error ?? 'error desconocido',
+          ultimoError: errorOutbox(codigoError, httpStatus),
           processedAt: ahora,
           claimedAt: null,
           nextRetryAt: null,
@@ -284,7 +340,11 @@ export async function procesarOutboxRemoto(
       })
       resultado.fallidas++
       logger.error('billing.outbox_exhausted', {
-        operacion_id: fila.id, remote_action: operacion, attempts: fila.intentos + 1,
+        operacion_id: fila.id,
+        remote_action: operacion,
+        attempt: fila.intentos + 1,
+        http_status: httpStatus ?? null,
+        error_code: codigoError,
       })
       continue
     }
@@ -294,15 +354,18 @@ export async function procesarOutboxRemoto(
       data: {
         estado: 'pendiente',
         intentos: fila.intentos + 1,
-        ultimoError: salida.error ?? 'error desconocido',
+        ultimoError: errorOutbox(codigoError, httpStatus),
         nextRetryAt: siguiente.nextRetryAt,
         claimedAt: null,
       },
     })
     resultado.reagendadas++
     logger.warn('billing.outbox_rescheduled', {
-      operacion_id: fila.id, remote_action: operacion, attempt: fila.intentos + 1,
-      next_retry_at: siguiente.nextRetryAt?.toISOString() ?? null,
+      operacion_id: fila.id,
+      remote_action: operacion,
+      attempt: fila.intentos + 1,
+      http_status: httpStatus ?? null,
+      error_code: codigoError,
     })
   }
 

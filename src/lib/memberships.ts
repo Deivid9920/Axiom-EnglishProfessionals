@@ -365,7 +365,6 @@ async function aplicarCongelacion(
       operacion: 'pausar',
       userId: opts.userId,
       subscriptionId: subscription.id,
-      nota: 'pausa por afiliacion institucional',
     })
   }
 }
@@ -476,7 +475,6 @@ export async function releaseInstitutionMembership(opts: {
         operacion: 'reactivar',
         userId: opts.userId,
         subscriptionId: frozen?.id ?? null,
-        nota: 'reanudacion por liberacion de afiliacion institucional',
       })
     }
   })

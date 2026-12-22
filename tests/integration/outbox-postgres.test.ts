@@ -83,7 +83,7 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
     const primero = await procesarOutboxRemoto({
       now: ahora,
       cliente: pg,
-      ejecutor: async () => ({ ok: false, error: 'Mercado Pago rechazo la operacion (500)' }),
+      ejecutor: async () => ({ ok: false, codigoError: 'mp_http_error', httpStatus: 500 }),
     })
     expect(primero.reagendadas).toBe(1)
 
@@ -95,7 +95,11 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
     )
 
     // Antes del vencimiento el worker no la toca: el backoff se respeta.
-    expect((await procesarOutboxRemoto({ now: ahora, cliente: pg, ejecutor: async () => ({ ok: true }) })).procesadas).toBe(0)
+    expect((await procesarOutboxRemoto({
+      now: ahora,
+      cliente: pg,
+      ejecutor: async () => ({ ok: true }),
+    })).procesadas).toBe(0)
 
     const despues = new Date(ahora.getTime() + OUTBOX_RETRY_SCHEDULE_MINUTES[0]! * 60_000 + 1_000)
     const segundo = await procesarOutboxRemoto({
@@ -143,7 +147,7 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
 
     const resultado = await procesarOutboxRemoto({
       cliente: pg,
-      ejecutor: async () => ({ ok: true, estadoRemoto: 'authorized' }),
+      ejecutor: async () => ({ ok: true, estadoRemoto: 'paused' }),
     })
     expect(resultado.aplicadas).toBe(1)
     const fila = await pg.operacionRemota.findUnique({ where: { id } })
@@ -158,7 +162,7 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
       ejecutor: async () => ({
         ok: false,
         omitida: true,
-        error: 'Credenciales de Mercado Pago no configuradas',
+        codigoError: 'mp_credentials_missing',
       }),
     })
     expect(resultado.omitidas).toBe(1)
