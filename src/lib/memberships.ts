@@ -375,11 +375,12 @@ async function aplicarCongelacion(
  * No reactiva si la suscripción fue cancelada durante la congelación ni si su
  * vigencia ya venció: en ese caso el usuario vuelve al acceso gratuito.
  */
-export async function releaseInstitutionMembership(opts: {
-  actorId: string
-  userId: string
-  cliente?: DbCliente
-}): Promise<
+type ClienteLiberacion = Pick<
+  DbCliente,
+  'userMembership' | 'subscription' | 'operacionRemota' | 'auditLog'
+>
+
+type ResultadoLiberacion =
   | {
       ok: true
       reactivated: boolean
@@ -387,112 +388,85 @@ export async function releaseInstitutionMembership(opts: {
       reanudacionRemotaEstado: string | null
     }
   | { ok: false; error: string }
-> {
-  const c = opts.cliente ?? db
-  const membership = await c.userMembership.findFirst({
+
+async function liberarDentroDeTransaccion(
+  tx: ClienteLiberacion,
+  opts: { actorId: string; userId: string },
+): Promise<ResultadoLiberacion> {
+  const membership = await tx.userMembership.findFirst({
     where: { userId: opts.userId, kind: 'institutional', isActive: true },
+    select: { id: true, frozenSubscriptionId: true },
   })
   if (!membership) return { ok: false, error: 'El usuario no tiene afiliación institucional activa' }
 
   const now = new Date()
-  let reactivated = false
-  // Identificador en el proveedor de la suscripcion que se reanuda. Se
-  // captura dentro de la transaccion porque solo alli se lee la fila.
-  let idRemotoParaReanudar: string | null = null
-
-  // Transicion condicionada al estado activo: dos liberaciones simultaneas
-  // leen la misma membresia, pero solo una actualiza una fila. La otra recibe
-  // conteo cero y aborta, de modo que no puede reactivar dos veces.
-  const revocada = await c.userMembership.updateMany({
+  const revocada = await tx.userMembership.updateMany({
     where: { id: membership.id, isActive: true },
     data: { isActive: false, endsAt: now },
   })
-  if (revocada.count === 0) return { ok: false, error: 'La afiliacion institucional ya fue revocada' }
+  if (revocada.count !== 1) {
+    return { ok: false, error: 'La afiliacion institucional ya fue revocada' }
+  }
 
-  await c.$transaction(async tx => {
-    const frozen = membership.frozenSubscriptionId
-      ? await tx.subscription.findUnique({
-          where: { id: membership.frozenSubscriptionId },
-          select: {
-            id: true,
-            status: true,
-            autoRenew: true,
-            currentPeriodEnd: true,
-            frozenAt: true,
-            frozenRemainingDays: true,
-            frozenAutoRenew: true,
-            mercadoPagoSubscriptionId: true,
-            plan: { select: { code: true } },
-          },
-        })
-      : null
-
-    // Sólo reactiva una suscripción congelada por esta afiliación: ni cancelada ni
-    // sin tiempo remanente, que vive en frozenRemainingDays porque
-    // currentPeriodEnd fue recortado durante la afiliación.
-    const diasCongelados = frozen?.frozenRemainingDays ?? null
-    if (frozen && frozen.status !== 'canceled' && diasCongelados !== null && diasCongelados > 0) {
-      const remainingDays = diasCongelados
-
-      await tx.subscription.update({
-        where: { id: frozen.id },
-        data: {
-          status: 'active',
-          frozenAt: null,
-          frozenRemainingDays: null,
-          // El tiempo remanente se cuenta desde la liberacion, no desde la fecha
-          // original: una afiliacion larga no consume dias comerciales.
-          currentPeriodEnd: new Date(now.getTime() + remainingDays * 24 * 60 * 60 * 1000),
-          // Recupera la preferencia previa. Si el usuario la desactivo antes de
-          // afiliarse no debe encontrar la renovacion activada al regresar.
-          autoRenew: frozen.frozenAutoRenew ?? frozen.autoRenew,
-          frozenAutoRenew: null,
+  let reactivated = false
+  let operacionRemotaId: string | null = null
+  const frozen = membership.frozenSubscriptionId
+    ? await tx.subscription.findUnique({
+        where: { id: membership.frozenSubscriptionId },
+        select: {
+          id: true,
+          status: true,
+          autoRenew: true,
+          currentPeriodEnd: true,
+          frozenRemainingDays: true,
+          frozenAutoRenew: true,
+          mercadoPagoSubscriptionId: true,
+          plan: { select: { code: true } },
         },
       })
+    : null
 
-      await tx.userMembership.create({
-        data: {
-          userId: opts.userId,
-          kind: 'commercial',
-          // Codigo comercial del plan, no el identificador interno
-          // Subscription.planId: userMembership.planCode alimenta los
-          // entitlements y debe coincidir con Plan.code.
-          planCode: frozen.plan.code,
-          status: 'pro',
-          startsAt: now,
-        },
-      })
-      reactivated = true
-      idRemotoParaReanudar = frozen.mercadoPagoSubscriptionId
-    }
+  // Sólo reactiva una suscripción congelada por esta afiliación: ni cancelada ni
+  // sin tiempo remanente, conservado en frozenRemainingDays.
+  const diasCongelados = frozen?.frozenRemainingDays ?? null
+  if (frozen && frozen.status !== 'canceled' && diasCongelados !== null && diasCongelados > 0) {
+    await tx.subscription.update({
+      where: { id: frozen.id },
+      data: {
+        status: 'active',
+        frozenAt: null,
+        frozenRemainingDays: null,
+        // El tiempo remanente se cuenta desde la liberación, no desde la fecha
+        // original de vencimiento.
+        currentPeriodEnd: new Date(now.getTime() + diasCongelados * 24 * 60 * 60 * 1000),
+        // Recupera la preferencia previa de renovación automática.
+        autoRenew: frozen.frozenAutoRenew ?? frozen.autoRenew,
+        frozenAutoRenew: null,
+      },
+    })
 
-    // Mismo patron que la congelacion: la operacion remota se escribe dentro de
-    // esta transaccion para que la reactivacion local y el restablecimiento del
-    // cobro confirmen juntos.
-    if (reactivated && idRemotoParaReanudar) {
-      await encolarOperacionRemota(tx, {
-        referenciaRemota: idRemotoParaReanudar,
+    await tx.userMembership.create({
+      data: {
+        userId: opts.userId,
+        kind: 'commercial',
+        // planCode alimenta los entitlements y debe coincidir con Plan.code.
+        planCode: frozen.plan.code,
+        status: 'pro',
+        startsAt: now,
+      },
+    })
+    reactivated = true
+
+    if (frozen.mercadoPagoSubscriptionId) {
+      // Sólo se encola aquí; el worker contacta al proveedor después del commit.
+      operacionRemotaId = await encolarOperacionRemota(tx, {
+        referenciaRemota: frozen.mercadoPagoSubscriptionId,
         operacion: 'reactivar',
         userId: opts.userId,
-        subscriptionId: frozen?.id ?? null,
+        subscriptionId: frozen.id,
       })
     }
-  })
-
-  // La reanudacion en el proveedor es la segunda mitad de la reactivacion: la
-  // preapproval seguia pausada y, sin este paso, el periodo restante no se
-  // cobraria nunca aunque el usuario conserve el acceso. Se encolo dentro de la
-  // transaccion de liberacion (mismo patron que la pausa) y el worker la
-  // ejecuta; su estado se consulta para informarlo sin afirmar un resultado que
-  // todavia no existe.
-  const operacionRemotaId = idRemotoParaReanudar
-    ? (await c.operacionRemota.findFirst({
-        where: { referenciaRemota: idRemotoParaReanudar, operacion: 'reactivar', estado: 'pendiente' },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true },
-      }))?.id ?? null
-    : null
-  const reanudacionRemota: ResultadoRemoto | null = null
+  }
 
   await audit(
     'membership.institutional_released',
@@ -506,17 +480,31 @@ export async function releaseInstitutionMembership(opts: {
         operacion_remota_id: operacionRemotaId,
       },
     },
-    opts.cliente ?? db,
+    tx,
+    { strict: true },
   )
-  logger.info('membership.institutional_released', {
-    user_id: opts.userId, reactivated,
-  })
+
   return {
     ok: true,
     reactivated,
     operacionRemotaId,
     reanudacionRemotaEstado: operacionRemotaId ? 'pendiente' : null,
   }
+}
+
+export async function releaseInstitutionMembership(opts: {
+  actorId: string
+  userId: string
+  cliente?: DbCliente
+}): Promise<ResultadoLiberacion> {
+  const c = opts.cliente ?? db
+  const resultado = await c.$transaction(tx => liberarDentroDeTransaccion(tx, opts))
+  if (resultado.ok) {
+    logger.info('membership.institutional_released', {
+      user_id: opts.userId, reactivated: resultado.reactivated,
+    })
+  }
+  return resultado
 }
 
 /** Estado comercial legible del usuario, para paneles y decisiones de interfaz. */

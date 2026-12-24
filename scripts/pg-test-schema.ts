@@ -16,9 +16,10 @@
 import { mkdirSync, rmSync, writeFileSync, readFileSync, cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { PG_TEST_CLIENT_PATH } from './postgres-client-paths'
 
 const ROOT = process.cwd()
-const PG_CLIENT_DIR = join(ROOT, 'node_modules', '.prisma-pg-test')
+const PG_CLIENT_DIR = join(ROOT, ...PG_TEST_CLIENT_PATH.slice(0, -1))
 
 function parseArgs(argv: string[]): Map<string, string> {
   const args = new Map<string, string>()
@@ -39,7 +40,7 @@ if (!databaseUrl) {
 }
 
 const scratch = join(PG_CLIENT_DIR, 'schema')
-const clientOutput = join(PG_CLIENT_DIR, 'client')
+const clientOutput = join(ROOT, ...PG_TEST_CLIENT_PATH)
 
 try {
   mkdirSync(PG_CLIENT_DIR, { recursive: true })

@@ -31,6 +31,7 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
+      - run: bun run db:generate
       - run: bun run typecheck
       - run: bun run build
 
@@ -85,10 +86,10 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
-      - run: bunx prisma generate
-      - run: bunx prisma migrate deploy
-      - run: bun run scripts/seed.ts
-      - run: bunx vitest run --config vitest.integration.config.ts
+      - run: bun run db:generate
+      - run: bun run db:pg:generate-client
+      - run: bun run scripts/pg-migrate.ts --url "$DATABASE_URL"
+      - run: bun run test:integration
 
   e2e-tests:
     name: E2E Tests

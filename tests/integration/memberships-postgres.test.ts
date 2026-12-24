@@ -16,13 +16,23 @@ import { describe, expect, test, beforeAll, afterAll } from 'vitest'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { assertDockerAvailable, startPostgresForTests } from '../postgres-container'
+import { PG_TEST_CLIENT_PATH } from '../../scripts/postgres-client-paths'
+import {
+  installReleaseFailpoint,
+  releaseFailpointMessage,
+  type ReleaseFailpoint,
+} from '../membership-release-failpoint'
 
 let teardown: (() => Promise<void>) | null = null
 let pg: any = null
 
 /** URI desechable de SQLite: solo existe para que el cliente por defecto de
  * `src/lib` tenga destino aislado si alguna ruta no recibe el cliente inyectado. */
-const GUARD_SQLITE = 'file:' + join(process.cwd(), 'node_modules', '.prisma-pg-test', 'guard.sqlite')
+const GUARD_SQLITE = 'file:' + join(
+  process.cwd(),
+  ...PG_TEST_CLIENT_PATH.slice(0, -1),
+  'guard.sqlite',
+)
 
 let servicio: typeof import('../../src/lib/licenses') | null = null
 let membresia: typeof import('../../src/lib/memberships') | null = null
@@ -132,7 +142,7 @@ beforeAll(async () => {
   await assertDockerAvailable()
   const env = await startPostgresForTests()
   pg = new (await import(
-    join(process.cwd(), 'node_modules', '.prisma-pg-test', 'client', 'index.js')
+    join(process.cwd(), ...PG_TEST_CLIENT_PATH, 'index.js')
   )).PrismaClient({ datasources: { db: { url: env.databaseUrl } } })
   await pg.$connect()
   teardown = env.teardown
@@ -556,6 +566,9 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
     const { institutionId, alumnoIds, solicitudIds, aprobadorId } = await prepararEscenario({ asientos: 3, alumnos: 1 })
     const studentId = alumnoIds[0]
     const { sub } = await darSuscripcionPro(studentId, 20, true)
+    await pg.operacionRemota.deleteMany({
+      where: { referenciaRemota: sub.mercadoPagoSubscriptionId },
+    })
 
     const tokenPrevio = process.env.MERCADO_PAGO_ACCESS_TOKEN
     delete process.env.MERCADO_PAGO_ACCESS_TOKEN
@@ -579,6 +592,10 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
       globalThis.fetch = fetchOriginal
       if (tokenPrevio !== undefined) process.env.MERCADO_PAGO_ACCESS_TOKEN = tokenPrevio
     }
+
+    await pg.operacionRemota.deleteMany({
+      where: { id: { not: resultado.operacionRemotaId } },
+    })
 
     // Contrato correcto sin credenciales: la operacion queda registrada y el
         // trabajador la marca 'omitida' sin tocar el proveedor. El servicio no
@@ -611,6 +628,9 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
     const { institutionId, alumnoIds, solicitudIds, aprobadorId } = await prepararEscenario({ asientos: 3, alumnos: 1 })
     const studentId = alumnoIds[0]
     const { sub } = await darSuscripcionPro(studentId, 25, false)
+    await pg.operacionRemota.deleteMany({
+      where: { referenciaRemota: sub.mercadoPagoSubscriptionId },
+    })
     const tokenPrevio = process.env.MERCADO_PAGO_ACCESS_TOKEN
     process.env.MERCADO_PAGO_ACCESS_TOKEN = 'token-de-prueba'
 
@@ -653,9 +673,19 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
         expect(encolada?.estado).toBe('pendiente')
         expect(encolada?.subscriptionId).toBe(sub.id)
 
+        const operacionesPropias = await pg.operacionRemota.findMany({
+          where: { subscriptionId: sub.id },
+          select: { id: true },
+        })
+        await pg.operacionRemota.deleteMany({
+          where: { id: { notIn: operacionesPropias.map(operacion => operacion.id) } },
+        })
+
         // Paso 3 a 6: el trabajador reclama y ejecuta el PUT documentado.
         // La base de Postgres no se limpia entre casos: se acota por la referencia
         // remota de esta suscripcion para no depender del estado residual del lote.
+        const pausaProcesada = await outbox!.procesarOutboxRemoto({ cliente: pg, now: new Date() })
+        expect(pausaProcesada.aplicadas).toBe(1)
         const procesado = await outbox!.procesarOutboxRemoto({ cliente: pg, now: new Date() })
                 // La aprobacion previa encolo una pausa sobre la misma suscripcion, de
                 // modo que la URL coincide para ambas acciones. Se filtra por el cuerpo:
@@ -665,6 +695,10 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
                   && String(l.init.body).includes('authorized'))
         expect(procesado.procesadas).toBeGreaterThan(0)
         expect(propias.length).toBe(1)
+        expect(llamadas
+          .filter(l => l.url === `https://api.mercadopago.com/preapproval/${sub.mercadoPagoSubscriptionId}`)
+          .map(l => JSON.parse(String(l.init.body)).status))
+          .toEqual(['paused', 'authorized'])
         expect(propias[0].url).toBe(
       `https://api.mercadopago.com/preapproval/${sub.mercadoPagoSubscriptionId}`
     )
@@ -685,10 +719,92 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
     }
   }, 300_000)
 
+  const releaseFailpoints: ReleaseFailpoint[] = [
+    'institutional-revocation',
+    'subscription-restoration',
+    'commercial-membership',
+    'audit-log',
+    'remote-outbox',
+  ]
+
+  test.each(releaseFailpoints)('revierte toda la liberacion si falla %s', async point => {
+    const { institutionId, alumnoIds, solicitudIds, aprobadorId } =
+      await prepararEscenario({ asientos: 3, alumnos: 1 })
+    const studentId = alumnoIds[0]
+    const { sub } = await darSuscripcionPro(studentId, 30, true)
+    const aprobada = await servicio!.approveEnrollmentRequest({
+      actorId: aprobadorId,
+      actorInstitutionId: institutionId,
+      requestId: solicitudIds[0],
+      cliente: pg,
+      motor: 'postgres',
+    })
+    expect(aprobada.ok).toBe(true)
+
+    const institutional = await pg.userMembership.findFirstOrThrow({
+      where: { userId: studentId, kind: 'institutional', isActive: true },
+    })
+    const auditCount = await pg.auditLog.count({
+      where: {
+        action: 'membership.institutional_released',
+        resourceId: studentId,
+      },
+    })
+    const removeFailpoint = await installReleaseFailpoint(
+      pg,
+      'postgres',
+      point,
+      {
+        institutionalMembershipId: institutional.id,
+        subscriptionId: sub.id,
+        userId: studentId,
+      },
+    )
+    const fetchOriginal = globalThis.fetch
+    let fetchCalls = 0
+    globalThis.fetch = async () => {
+      fetchCalls++
+      return new Response('{}', { status: 200 })
+    }
+
+    try {
+      await expect(membresia!.releaseInstitutionMembership({
+        actorId: aprobadorId,
+        userId: studentId,
+        cliente: pg,
+      })).rejects.toThrow(releaseFailpointMessage(point))
+    } finally {
+      globalThis.fetch = fetchOriginal
+      await removeFailpoint()
+    }
+
+    expect(fetchCalls).toBe(0)
+    const stillInstitutional = await pg.userMembership.findUniqueOrThrow({
+      where: { id: institutional.id },
+    })
+    const stillFrozen = await pg.subscription.findUniqueOrThrow({ where: { id: sub.id } })
+    expect(stillInstitutional.isActive).toBe(true)
+    expect(stillInstitutional.endsAt).toBeNull()
+    expect(stillFrozen.status).toBe('frozen')
+    expect(stillFrozen.frozenRemainingDays).toBeGreaterThan(0)
+    expect(await pg.userMembership.count({
+      where: { userId: studentId, kind: 'commercial', isActive: true },
+    })).toBe(0)
+    expect(await pg.auditLog.count({
+      where: {
+        action: 'membership.institutional_released',
+        resourceId: studentId,
+      },
+    })).toBe(auditCount)
+    expect(await pg.operacionRemota.count({
+      where: { subscriptionId: sub.id, operacion: 'reactivar' },
+    })).toBe(0)
+  }, 300_000)
+
   test('dos liberaciones concurrentes no reactivan dos veces', async () => {
     const { institutionId, alumnoIds, solicitudIds, aprobadorId } = await prepararEscenario({ asientos: 3, alumnos: 1 })
     const studentId = alumnoIds[0]
-    await darSuscripcionPro(studentId, 30, false)
+    const { sub } = await darSuscripcionPro(studentId, 30, false)
 
     const aprobada = await servicio!.approveEnrollmentRequest({
       actorId: aprobadorId,
@@ -699,20 +815,33 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
     })
     expect(aprobada.ok).toBe(true)
 
-    const resultados = await Promise.allSettled([
+    const resultados = await Promise.all([
       membresia!.releaseInstitutionMembership({ actorId: aprobadorId, userId: studentId, cliente: pg }),
       membresia!.releaseInstitutionMembership({ actorId: aprobadorId, userId: studentId, cliente: pg }),
     ])
 
-    const reactivaciones = resultados.filter(
-      (r: any) => r.status === 'fulfilled' && r.value.ok && r.value.reactivated
-    ).length
-    expect(reactivaciones).toBe(1)
+    expect(resultados.filter(resultado => resultado.ok && resultado.reactivated)).toHaveLength(1)
+    expect(resultados.filter(resultado => !resultado.ok)).toHaveLength(1)
 
     const comerciales = await pg.userMembership.count({
       where: { userId: studentId, kind: 'commercial' },
     })
     // La siembra mas la unica reactivacion valida.
     expect(comerciales).toBe(2)
+    expect(await pg.userMembership.count({
+      where: { userId: studentId, kind: 'commercial', isActive: true },
+    })).toBe(1)
+    expect(await pg.userMembership.count({
+      where: { userId: studentId, kind: 'institutional', isActive: true },
+    })).toBe(0)
+    expect(await pg.operacionRemota.count({
+      where: { subscriptionId: sub.id, operacion: 'reactivar' },
+    })).toBe(1)
+    expect(await pg.auditLog.count({
+      where: {
+        action: 'membership.institutional_released',
+        resourceId: studentId,
+      },
+    })).toBe(1)
   }, 300_000)
 })

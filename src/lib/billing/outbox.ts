@@ -19,6 +19,7 @@
 // La llamada al proveedor NO se envuelve en la transaccion: eso someteria una
 // decision local a un servicio externo y prolongaria el bloqueo del motor.
 
+import { randomUUID } from 'node:crypto'
 import { db, type DbCliente } from '@/lib/db'
 import { logger } from '@/lib/observability'
 import {
@@ -44,7 +45,7 @@ export type EstadoOperacionRemota = 'pendiente' | 'procesando' | 'aplicada' | 'o
  * El calendario es acotado a proposito: una operacion que no se puede aplicar
  * tras 86 minutos de espera total no suele resolverse sola, y
  * mantenerla en 'pendiente' para siempre ocultaria el problema. Al agotarse, la
- * fila queda 'fallida' y visible para reconciliacion manual o automatica.
+ * fila queda 'fallida' y visible para reconciliacion manual; no se reencola.
  */
 export const OUTBOX_RETRY_SCHEDULE_MINUTES = [1, 5, 20, 60]
 
@@ -53,9 +54,9 @@ export const OUTBOX_REQUEST_TIMEOUT_MS = 10_000
 
 /**
  * Vigencia del reclamo. Una fila 'procesando' con claimedAt mas antiguo que esto
- * se considera huerfana (el worker murio entre el reclamo y la escritura final)
- * y se vuelve a reclamar. Debe superar con margen OUTBOX_REQUEST_TIMEOUT_MS para
- * no reclamar una operacion que sigue en vuelo.
+ * se considera huerfana y se vuelve a reclamar con un claimToken nuevo. Debe
+ * superar con margen OUTBOX_REQUEST_TIMEOUT_MS para no reclamar una operacion
+ * que sigue en vuelo.
  */
 export const OUTBOX_CLAIM_LEASE_MINUTES = 5
 
@@ -116,17 +117,22 @@ export async function encolarOperacionRemota(
 /**
  * Reclama un lote de operaciones listas para ejecutar.
  *
- * El reclamo es atomico por diseno: cada fila se toma con un updateMany
- * condicionado a estado 'pendiente'. Si dos workers compiten, solo uno obtiene
- * conteo distinto de cero por fila, de modo que la misma operacion no se envia
- * dos veces al proveedor. No se usa `update` simple con lectura previa porque
- * dejaria una ventana entre las dos sentencias.
+ * Cada reclamo genera un token y una sola actualizacion condicional. La
+ * recuperacion compara el claimedAt leido, y una operacion previa activa de la
+ * misma preaprobacion bloquea las posteriores.
  */
 async function reclamarLote(
   cliente: DbCliente,
   ahora: Date,
   limite: number,
-): Promise<Array<{ id: string; referenciaRemota: string; operacion: string; intentos: number }>> {
+): Promise<Array<{
+  id: string
+  proveedor: string
+  referenciaRemota: string
+  operacion: string
+  intentos: number
+  claimToken: string
+}>> {
   const limiteHuerfanas = new Date(ahora.getTime() - OUTBOX_CLAIM_LEASE_MINUTES * 60_000)
   const candidatas = await cliente.operacionRemota.findMany({
     where: {
@@ -135,25 +141,71 @@ async function reclamarLote(
         { estado: 'procesando', claimedAt: { lt: limiteHuerfanas } },
       ],
     },
-    orderBy: { createdAt: 'asc' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: limite,
-    select: { id: true, referenciaRemota: true, operacion: true, intentos: true, estado: true },
+    select: {
+      id: true,
+      proveedor: true,
+      referenciaRemota: true,
+      operacion: true,
+      intentos: true,
+      estado: true,
+      createdAt: true,
+      nextRetryAt: true,
+      claimedAt: true,
+      claimToken: true,
+    },
   })
 
-  const reclamadas: Array<{ id: string; referenciaRemota: string; operacion: string; intentos: number }> = []
+  const reclamadas: Array<{
+    id: string
+    proveedor: string
+    referenciaRemota: string
+    operacion: string
+    intentos: number
+    claimToken: string
+  }> = []
   for (const fila of candidatas) {
-    const resultado = await cliente.operacionRemota.updateMany({
-      where: { id: fila.id, estado: fila.estado },
-      data: { estado: 'procesando', claimedAt: ahora },
+    const anteriorActiva = await cliente.operacionRemota.findFirst({
+      where: {
+        proveedor: fila.proveedor,
+        referenciaRemota: fila.referenciaRemota,
+        estado: { in: ['pendiente', 'procesando'] },
+        OR: [
+          { createdAt: { lt: fila.createdAt } },
+          { createdAt: fila.createdAt, id: { lt: fila.id } },
+        ],
+      },
+      select: { id: true },
     })
-    // Conteo cero significa que otro worker la tomo primero: se descarta sin
-    // volver a escribir, para no pisar el claimedAt del dueno real.
+    if (anteriorActiva) continue
+
+    const claimToken = randomUUID()
+    const where = fila.estado === 'pendiente'
+      ? {
+          id: fila.id,
+          estado: 'pendiente',
+          claimToken: null,
+          OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: ahora } }],
+        }
+      : {
+          id: fila.id,
+          estado: 'procesando',
+          claimedAt: fila.claimedAt,
+          claimToken: fila.claimToken,
+        }
+    const resultado = await cliente.operacionRemota.updateMany({
+      where,
+      data: { estado: 'procesando', claimedAt: ahora, claimToken },
+    })
     if (resultado.count === 1) {
       reclamadas.push({
         id: fila.id,
+        proveedor: fila.proveedor,
         referenciaRemota: fila.referenciaRemota,
         operacion: fila.operacion,
         intentos: fila.intentos,
+        claimToken,
       })
     }
   }
@@ -243,6 +295,13 @@ export async function procesarOutboxRemoto(
   if (lote.length === 0) return resultado
 
   for (const fila of lote) {
+    // El lease pudo vencer mientras se preparaba el lote.
+    const sigueSiendoDueño = await cliente.operacionRemota.findFirst({
+      where: { id: fila.id, estado: 'procesando', claimToken: fila.claimToken },
+      select: { id: true },
+    })
+    if (!sigueSiendoDueño) continue
+
     resultado.procesadas++
     const operacion = fila.operacion as AccionRemota
     let salida: {
@@ -275,17 +334,19 @@ export async function procesarOutboxRemoto(
     const httpStatus = httpStatusSeguro(salida.httpStatus)
 
     if (salida.ok) {
-      await cliente.operacionRemota.updateMany({
-        where: { id: fila.id, estado: 'procesando' },
+      const actualizada = await cliente.operacionRemota.updateMany({
+        where: { id: fila.id, estado: 'procesando', claimToken: fila.claimToken },
         data: {
           estado: 'aplicada',
           estadoRemoto: salida.estadoRemoto ?? null,
           ultimoError: null,
           processedAt: ahora,
           claimedAt: null,
+          claimToken: null,
           nextRetryAt: null,
         },
       })
+      if (actualizada.count !== 1) continue
       resultado.aplicadas++
       logger.info('billing.outbox_applied', {
         operacion_id: fila.id,
@@ -304,16 +365,18 @@ export async function procesarOutboxRemoto(
       const codigoError = esCodigoErrorRemoto(salida.codigoError)
         ? salida.codigoError
         : 'mp_credentials_missing'
-      await cliente.operacionRemota.updateMany({
-        where: { id: fila.id, estado: 'procesando' },
+      const actualizada = await cliente.operacionRemota.updateMany({
+        where: { id: fila.id, estado: 'procesando', claimToken: fila.claimToken },
         data: {
           estado: 'omitida',
           ultimoError: errorOutbox(codigoError, httpStatus),
           processedAt: ahora,
           claimedAt: null,
+          claimToken: null,
           nextRetryAt: null,
         },
       })
+      if (actualizada.count !== 1) continue
       resultado.omitidas++
       logger.warn('billing.outbox_omitted', {
         operacion_id: fila.id,
@@ -327,17 +390,19 @@ export async function procesarOutboxRemoto(
     const codigoError = esCodigoErrorRemoto(salida.codigoError) ? salida.codigoError : 'unknown_error'
     const siguiente = nextOutboxRetry(fila.intentos, ahora)
     if (siguiente.exhausted) {
-      await cliente.operacionRemota.updateMany({
-        where: { id: fila.id, estado: 'procesando' },
+      const actualizada = await cliente.operacionRemota.updateMany({
+        where: { id: fila.id, estado: 'procesando', claimToken: fila.claimToken },
         data: {
           estado: 'fallida',
           intentos: fila.intentos + 1,
           ultimoError: errorOutbox(codigoError, httpStatus),
           processedAt: ahora,
           claimedAt: null,
+          claimToken: null,
           nextRetryAt: null,
         },
       })
+      if (actualizada.count !== 1) continue
       resultado.fallidas++
       logger.error('billing.outbox_exhausted', {
         operacion_id: fila.id,
@@ -349,16 +414,18 @@ export async function procesarOutboxRemoto(
       continue
     }
 
-    await cliente.operacionRemota.updateMany({
-      where: { id: fila.id, estado: 'procesando' },
+    const actualizada = await cliente.operacionRemota.updateMany({
+      where: { id: fila.id, estado: 'procesando', claimToken: fila.claimToken },
       data: {
         estado: 'pendiente',
         intentos: fila.intentos + 1,
         ultimoError: errorOutbox(codigoError, httpStatus),
         nextRetryAt: siguiente.nextRetryAt,
         claimedAt: null,
+        claimToken: null,
       },
     })
+    if (actualizada.count !== 1) continue
     resultado.reagendadas++
     logger.warn('billing.outbox_rescheduled', {
       operacion_id: fila.id,
