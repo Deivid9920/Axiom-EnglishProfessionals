@@ -10,7 +10,7 @@ let testRoot: string | undefined
 function configureMarker(contentsForPath: (databasePath: string) => string) {
   testRoot = mkdtempSync(path.join(os.tmpdir(), 'axiom-unit-marker-'))
   const databasePath = path.join(testRoot, 'test.db')
-  const databaseUrl = `file:${databasePath.replace(/\\/g, '/')}?busy_timeout=30000`
+  const databaseUrl = `file:${databasePath.replace(/\\/g, '/')}?busy_timeout=30000&socket_timeout=35&connection_limit=1`
   writeFileSync(path.join(testRoot, MARKER_FILE), contentsForPath(databasePath))
   vi.stubEnv('AXIOM_TEST_DATA_DIR', testRoot)
   vi.stubEnv('AXIOM_TEST_DATABASE_URL', databaseUrl)

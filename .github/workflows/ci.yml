@@ -39,7 +39,7 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: file:./db/test.db?busy_timeout=30000
+      DATABASE_URL: file:./db/test.db?busy_timeout=30000&socket_timeout=35&connection_limit=1
       JWT_SECRET: test-jwt-secret-for-vitest-only-32chars
       NODE_ENV: test
     steps:
@@ -174,7 +174,7 @@ jobs:
       # transcripciones de sesión.
       - name: Verificar que no se versionan bases de datos ni documentos
         run: |
-          found=$(git ls-files | grep -E '(^db/|\.db$|\.sqlite3?$|^storage/|\.env|\.backup$)' | grep -v '^db/.gitkeep' || true)
+          found=$(git ls-files | grep -E '(^db/|\.db$|\.sqlite3?$|^storage/|\.env|\.backup$)' | grep -v '^db/.gitkeep' | grep -vE '(^|/)\.env\.example$' || true)
           if [ -n "$found" ]; then
             echo "::error::Se encontraron artefactos prohibidos en el control de versiones:"
             echo "$found"

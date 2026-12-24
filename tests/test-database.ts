@@ -26,11 +26,9 @@ interface IsolatedTestDatabase {
 }
 
 function databaseUrlFor(databasePath: string) {
-  // busy_timeout permite que las escrituras concurrentes en SQLite esperen su
-  // turno en lugar de fallar inmediatamente con SQLITE_BUSY. Sin esto, varias
-  // transacciones simultáneas sobre la misma base serializan y pueden exceder
-  // el tiempo de espera de la prueba.
-  return `file:${databasePath.replace(/\\/g, '/')}?busy_timeout=30000`
+  // SQLite serializa las escrituras; estos límites permiten esperar su turno
+  // durante pruebas con varias transacciones simultáneas.
+  return `file:${databasePath.replace(/\\/g, '/')}?busy_timeout=30000&socket_timeout=35&connection_limit=1`
 }
 
 function markerContents(scope: TestDatabaseScope, databasePath: string) {
