@@ -104,6 +104,24 @@ describe('R32-c — processRealPaymentWebhook', () => {
     expect(updated!.failureReason).toBe('cc_rejected_insufficient_amount')
   }))
 
+  test('un status_detail desconocido se reduce a un codigo seguro', () => withToken(async () => {
+    await seedPlans()
+    const user = await seedSubscriber('real-mp-rechazo-desconocido@t.mx')
+    const payment = await createPendingPayment(user.id, 39900, 'monthly')
+
+    await processRealPaymentWebhook({
+      providerPaymentId: 'MP-REJECTED-UNKNOWN-1',
+      fetchFn: (async () => MP_BODY({
+        status: 'rejected',
+        status_detail: 'private provider diagnostic',
+        external_reference: payment.id,
+      })) as unknown as typeof fetch,
+    })
+
+    const updated = await prisma.payment.findUnique({ where: { id: payment.id } })
+    expect(updated!.failureReason).toBe('mp_payment_failed')
+  }))
+
   test('estado transitorio (pending) no toca el pago: MP re-notificará', () => withToken(async () => {
     const user = await seedSubscriber('real-mp-pending-r32@t.mx')
     const payment = await createPendingPayment(user.id, 39900, 'monthly')

@@ -1,3 +1,5 @@
+import { rutaImportable } from './ruta-importable'
+
 /**
  * Aplica las restricciones parciales de integridad que Prisma 6 no puede declarar.
  *
@@ -21,21 +23,6 @@
  * Uso:
  *   bunx tsx scripts/aplicar-restricciones-parciales.ts --cliente <ruta> --url <datasource>
  */
-
-/**
- * Normaliza la ruta del cliente para `import()`.
- *
- * En Windows una ruta absoluta como C:\ruta\index.js no es un especificador
- * valido para el cargador de modulos: exige una URL con esquema file:. Sin esta
- * conversion el paso funciona en Linux y falla solo en Windows, que es donde corre
- * el desarrollo.
- */
-function rutaImportable(ruta: string): string {
-  if (/^[a-zA-Z]:[\\/]/.test(ruta)) {
-    return `file://${ruta.replace(/\\/g, '/')}`
-  }
-  return ruta
-}
 
 const INDICES_PARCIALES = [
   'StudentLicense_one_active_per_student',

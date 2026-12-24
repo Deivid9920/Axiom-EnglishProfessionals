@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main, master]
 
+# Permisos mínimos por defecto para todos los jobs
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint
@@ -18,11 +22,24 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
 
+  typecheck-build:
+    name: TypeCheck + Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: bun run db:generate
+      - run: bun run typecheck
+      - run: bun run build
+
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: file:./db/test.db?busy_timeout=30000
+      DATABASE_URL: file:./db/test.db?busy_timeout=30000&socket_timeout=35&connection_limit=1
       JWT_SECRET: test-jwt-secret-for-vitest-only-32chars
       NODE_ENV: test
     steps:
@@ -34,6 +51,45 @@ jobs:
       - run: bun run db:push
       - run: bun run scripts/seed.ts
       - run: bunx vitest run --coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 7
+
+  integration-tests:
+    name: Integration Tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: axiom_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U test -d axiom_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://test:test@localhost:5432/axiom_test?schema=public
+      JWT_SECRET: test-jwt-secret-for-vitest-only-32chars
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: bun run db:generate
+      - run: bun run db:pg:generate-client
+      - run: bun run scripts/pg-migrate.ts --url "$DATABASE_URL"
+      - run: bun run test:integration
 
   e2e-tests:
     name: E2E Tests
@@ -79,6 +135,9 @@ jobs:
   secret-scan:
     name: Escaneo de secretos
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,7 +174,7 @@ jobs:
       # transcripciones de sesión.
       - name: Verificar que no se versionan bases de datos ni documentos
         run: |
-          found=$(git ls-files | grep -E '(^db/|\.db$|\.sqlite3?$|^storage/)' | grep -v '^db/.gitkeep' || true)
+          found=$(git ls-files | grep -E '(^db/|\.db$|\.sqlite3?$|^storage/|\.env|\.backup$)' | grep -v '^db/.gitkeep' | grep -vE '(^|/)\.env\.example$' || true)
           if [ -n "$found" ]; then
             echo "::error::Se encontraron artefactos prohibidos en el control de versiones:"
             echo "$found"

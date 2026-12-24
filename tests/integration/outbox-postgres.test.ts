@@ -12,14 +12,16 @@
  * persistente. El ejecutor del proveedor se inyecta: ninguna prueba realiza
  * llamadas reales a Mercado Pago.
  */
-import { describe, expect, test, beforeAll, afterAll } from 'vitest'
+import { describe, expect, test, beforeAll, afterAll, vi } from 'vitest'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { assertDockerAvailable, startPostgresForTests } from '../postgres-container'
+import { PG_TEST_CLIENT_PATH } from '../../scripts/postgres-client-paths'
 import {
   encolarOperacionRemota,
   procesarOutboxRemoto,
   OUTBOX_RETRY_SCHEDULE_MINUTES,
+  OUTBOX_CLAIM_LEASE_MINUTES,
 } from '../../src/lib/billing/outbox'
 
 let teardown: (() => Promise<void>) | null = null
@@ -29,7 +31,7 @@ beforeAll(async () => {
   await assertDockerAvailable()
   const env = await startPostgresForTests()
   pg = new (await import(
-    join(process.cwd(), 'node_modules', '.prisma-pg-test', 'client', 'index.js')
+    join(process.cwd(), ...PG_TEST_CLIENT_PATH, 'index.js')
   )).PrismaClient({ datasources: { db: { url: env.databaseUrl } } })
   await pg.$connect()
   teardown = env.teardown
@@ -83,7 +85,7 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
     const primero = await procesarOutboxRemoto({
       now: ahora,
       cliente: pg,
-      ejecutor: async () => ({ ok: false, error: 'Mercado Pago rechazo la operacion (500)' }),
+      ejecutor: async () => ({ ok: false, codigoError: 'mp_http_error', httpStatus: 500 }),
     })
     expect(primero.reagendadas).toBe(1)
 
@@ -95,7 +97,11 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
     )
 
     // Antes del vencimiento el worker no la toca: el backoff se respeta.
-    expect((await procesarOutboxRemoto({ now: ahora, cliente: pg, ejecutor: async () => ({ ok: true }) })).procesadas).toBe(0)
+    expect((await procesarOutboxRemoto({
+      now: ahora,
+      cliente: pg,
+      ejecutor: async () => ({ ok: true }),
+    })).procesadas).toBe(0)
 
     const despues = new Date(ahora.getTime() + OUTBOX_RETRY_SCHEDULE_MINUTES[0]! * 60_000 + 1_000)
     const segundo = await procesarOutboxRemoto({
@@ -132,22 +138,185 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
     expect(filas[0].estado).toBe('aplicada')
   }, 60_000)
 
+  test('un worker que pierde el claim no sobrescribe el resultado del nuevo dueño', async () => {
+    const ref = referencia()
+    const { id } = await encolar(ref)
+    const ahoraAntigua = new Date(Date.now() - 10 * 60_000)
+    let inicioLlamada!: () => void
+    let liberarLlamada!: () => void
+    const llamadaIniciada = new Promise<void>(resolve => { inicioLlamada = resolve })
+    const esperarRespuesta = new Promise<void>(resolve => { liberarLlamada = resolve })
+    let tokenAntiguo: string | null = null
+    let tokenNuevo: string | null = null
+
+    const workerAntiguo = procesarOutboxRemoto({
+      now: ahoraAntigua,
+      cliente: pg,
+      ejecutor: async () => {
+        tokenAntiguo = (await pg.operacionRemota.findUnique({
+          where: { id },
+          select: { claimToken: true },
+        }))?.claimToken ?? null
+        inicioLlamada()
+        await esperarRespuesta
+        return { ok: false, codigoError: 'mp_http_error', httpStatus: 500 }
+      },
+    })
+    await llamadaIniciada
+
+    const ahoraRecuperacion = new Date(
+      ahoraAntigua.getTime() + OUTBOX_CLAIM_LEASE_MINUTES * 60_000 + 1,
+    )
+    const recuperacion = await procesarOutboxRemoto({
+      now: ahoraRecuperacion,
+      cliente: pg,
+      ejecutor: async () => {
+        tokenNuevo = (await pg.operacionRemota.findUnique({
+          where: { id },
+          select: { claimToken: true },
+        }))?.claimToken ?? null
+        return { ok: true, estadoRemoto: 'paused' }
+      },
+    })
+
+    liberarLlamada()
+    const resultadoAntiguo = await workerAntiguo
+    const fila = await pg.operacionRemota.findUnique({ where: { id } })
+
+    expect(tokenAntiguo).toBeTruthy()
+    expect(tokenNuevo).toBeTruthy()
+    expect(tokenNuevo).not.toBe(tokenAntiguo)
+    expect(recuperacion.aplicadas).toBe(1)
+    expect(resultadoAntiguo.aplicadas + resultadoAntiguo.reagendadas + resultadoAntiguo.fallidas)
+      .toBe(0)
+    expect(fila.estado).toBe('aplicada')
+    expect(fila.ultimoError).toBeNull()
+    expect(fila.intentos).toBe(0)
+    expect(fila.estadoRemoto).toBe('paused')
+  }, 60_000)
+
+  test('dos recuperaciones que leyeron el mismo claimedAt vencido solo reclaman una vez', async () => {
+    const ref = referencia()
+    const { id } = await encolar(ref)
+    const ahora = new Date()
+    await pg.operacionRemota.update({
+      where: { id },
+      data: {
+        estado: 'procesando',
+        claimedAt: new Date(ahora.getTime() - OUTBOX_CLAIM_LEASE_MINUTES * 60_000 - 1),
+        claimToken: null,
+      },
+    })
+
+    const findManyOriginal = pg.operacionRemota.findMany.bind(pg.operacionRemota)
+    let lecturas = 0
+    let liberarLecturas!: () => void
+    const ambasLeen = new Promise<void>(resolve => { liberarLecturas = resolve })
+    const findManySpy = vi.spyOn(pg.operacionRemota, 'findMany').mockImplementation(async args => {
+      const filas = await findManyOriginal(args)
+      lecturas++
+      if (lecturas === 2) liberarLecturas()
+      await ambasLeen
+      return filas
+    })
+    const tokens: string[] = []
+    const ejecutor = async () => {
+      const fila = await pg.operacionRemota.findUnique({
+        where: { id },
+        select: { claimToken: true },
+      })
+      if (fila?.claimToken) tokens.push(fila.claimToken)
+      return { ok: true, estadoRemoto: 'paused' }
+    }
+
+    try {
+      const [a, b] = await Promise.all([
+        procesarOutboxRemoto({ now: ahora, cliente: pg, ejecutor }),
+        procesarOutboxRemoto({ now: ahora, cliente: pg, ejecutor }),
+      ])
+      expect(a.procesadas + b.procesadas).toBe(1)
+      expect(a.aplicadas + b.aplicadas).toBe(1)
+      expect(tokens).toHaveLength(1)
+    } finally {
+      findManySpy.mockRestore()
+    }
+  }, 60_000)
+
+  test('no reclama reactivacion mientras una pausa anterior sigue en curso', async () => {
+    const ref = referencia()
+    await encolar(ref, 'pausar')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    await encolar(ref, 'reactivar')
+    let inicioPausa!: () => void
+    let liberarPausa!: () => void
+    const pausaIniciada = new Promise<void>(resolve => { inicioPausa = resolve })
+    const esperarPausa = new Promise<void>(resolve => { liberarPausa = resolve })
+    const acciones: string[] = []
+
+    const pausa = procesarOutboxRemoto({
+      cliente: pg,
+      ejecutor: async op => {
+        acciones.push(op.operacion)
+        inicioPausa()
+        await esperarPausa
+        return { ok: true, estadoRemoto: 'paused' }
+      },
+    })
+    await pausaIniciada
+
+    const reactivacionBloqueada = await procesarOutboxRemoto({
+      cliente: pg,
+      ejecutor: async op => {
+        acciones.push(op.operacion)
+        return { ok: true, estadoRemoto: 'authorized' }
+      },
+    })
+    expect(reactivacionBloqueada.procesadas).toBe(0)
+    expect(acciones).toEqual(['pausar'])
+
+    liberarPausa()
+    expect((await pausa).aplicadas).toBe(1)
+    const reactivacion = await procesarOutboxRemoto({
+      cliente: pg,
+      ejecutor: async op => {
+        acciones.push(op.operacion)
+        return { ok: true, estadoRemoto: 'authorized' }
+      },
+    })
+
+    expect(reactivacion.aplicadas).toBe(1)
+    expect(acciones).toEqual(['pausar', 'reactivar'])
+  }, 60_000)
+
   test('una fila reclamada con lease vencido se recupera y no se pierde', async () => {
     const ref = referencia()
     const { id } = await encolar(ref)
     // Simula un worker que murio tras reclamar: claimedAt antiguo, estado en vuelo.
     await pg.operacionRemota.update({
       where: { id },
-      data: { estado: 'procesando', claimedAt: new Date(Date.now() - 10 * 60_000) },
+      data: {
+        estado: 'procesando',
+        claimedAt: new Date(Date.now() - 10 * 60_000),
+        claimToken: null,
+      },
     })
 
+    let tokenDuranteEjecucion: string | null = null
     const resultado = await procesarOutboxRemoto({
       cliente: pg,
-      ejecutor: async () => ({ ok: true, estadoRemoto: 'authorized' }),
+      ejecutor: async () => {
+        tokenDuranteEjecucion = (await pg.operacionRemota.findUnique({
+          where: { id },
+          select: { claimToken: true },
+        }))?.claimToken ?? null
+        return { ok: true, estadoRemoto: 'paused' }
+      },
     })
     expect(resultado.aplicadas).toBe(1)
+    expect(tokenDuranteEjecucion).toMatch(/^[0-9a-f-]{36}$/i)
     const fila = await pg.operacionRemota.findUnique({ where: { id } })
     expect(fila.estado).toBe('aplicada')
+    expect(fila.claimToken).toBeNull()
   }, 60_000)
 
   test('sin credenciales la operacion queda omitida, no aplicada', async () => {
@@ -158,7 +327,7 @@ describe('Cola de operaciones remotas sobre PostgreSQL', () => {
       ejecutor: async () => ({
         ok: false,
         omitida: true,
-        error: 'Credenciales de Mercado Pago no configuradas',
+        codigoError: 'mp_credentials_missing',
       }),
     })
     expect(resultado.omitidas).toBe(1)

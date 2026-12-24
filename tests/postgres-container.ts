@@ -17,6 +17,7 @@ import { PostgreSqlContainer } from '@testcontainers/postgresql'
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { PG_TEST_CLIENT_PATH } from '../scripts/postgres-client-paths'
 
 /** Version alineada con el servidor; se fija para que la prueba sea reproducible. */
 export const POSTGRES_IMAGE = 'postgres:16-alpine'
@@ -97,7 +98,7 @@ export async function assertDockerAvailable(): Promise<void> {
  * ruta estable, que es el que se importa aqui.
  */
 export async function loadPostgresClient() {
-  const clientPath = join(process.cwd(), 'node_modules', '.prisma-pg-test', 'client')
+  const clientPath = join(process.cwd(), ...PG_TEST_CLIENT_PATH)
   const mod = await import(clientPath + '/index.js')
   return new mod.PrismaClient({
     datasources: { db: { url: '' } },

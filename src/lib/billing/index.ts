@@ -124,27 +124,62 @@ export async function checkSessionLimit(userId: string): Promise<{ allowed: bool
 // Mercado Pago integration (sandbox)
 const MP_ACCESS_TOKEN = process.env.MERCADO_PAGO_ACCESS_TOKEN
 const MP_API_BASE = 'https://api.mercadopago.com'
+const SAFE_MP_FAILURE_DETAILS = new Set([
+  'cc_rejected_bad_filled_card_number',
+  'cc_rejected_bad_filled_date',
+  'cc_rejected_bad_filled_other',
+  'cc_rejected_bad_filled_security_code',
+  'cc_rejected_blacklist',
+  'cc_rejected_call_for_authorize',
+  'cc_rejected_card_disabled',
+  'cc_rejected_card_error',
+  'cc_rejected_duplicated_payment',
+  'cc_rejected_high_risk',
+  'cc_rejected_insufficient_amount',
+  'cc_rejected_invalid_installments',
+  'cc_rejected_max_attempts',
+  'cc_rejected_other_reason',
+])
+
+function safeMpFailureReason(statusDetail: unknown): string {
+  return typeof statusDetail === 'string' && SAFE_MP_FAILURE_DETAILS.has(statusDetail)
+    ? statusDetail
+    : 'mp_payment_failed'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
 export async function createPaymentPreference(opts: {
   userId: string
   planCode: PlanCode
   cadence: 'monthly' | 'annual'
-}): Promise<{ ok: true; preferenceId: string; initPoint: string; sandboxInitPoint: string } | { ok: false; error: string }> {
+}): Promise<{ ok: true; preferenceId: string; initPoint: string; sandboxInitPoint?: string } | { ok: false; error: string }> {
   const config = PLAN_CONFIG[opts.planCode]
   const amount = opts.cadence === 'annual' ? config.priceMxnCents * 10 : config.priceMxnCents  // 2 months free on annual
 
   // Create pending payment record (R24: cadence persistida — el webhook la lee para fijar periodo y suscripción)
-  const payment = await db.payment.create({
-    data: {
-      userId: opts.userId,
-      amountMxnCents: amount,
-      amountUsdCents: Math.ceil(amount / 17.2),
-      currency: 'MXN',
-      cadence: opts.cadence,
-      provider: 'mercado_pago',
-      status: 'pending',
-    },
-  })
+  let payment
+  try {
+    payment = await db.payment.create({
+      data: {
+        userId: opts.userId,
+        amountMxnCents: amount,
+        amountUsdCents: Math.ceil(amount / 17.2),
+        currency: 'MXN',
+        cadence: opts.cadence,
+        provider: 'mercado_pago',
+        status: 'pending',
+      },
+    })
+  } catch {
+    logger.error('billing.local_payment_create_failed', {
+      user_id: opts.userId,
+      error_code: 'local_database_error',
+    })
+    return { ok: false, error: 'local_database_error' }
+  }
 
   // If no MP token, return dev-mode stub
   if (!MP_ACCESS_TOKEN) {
@@ -159,9 +194,20 @@ export async function createPaymentPreference(opts: {
     }
   }
 
-  // Real MP API call
+  let email: string | undefined
   try {
-    const response = await fetch(`${MP_API_BASE}/checkout/preferences`, {
+    email = (await db.user.findUnique({ where: { id: opts.userId } }))?.email ?? undefined
+  } catch {
+    logger.error('billing.local_payment_lookup_failed', {
+      payment_id: payment.id,
+      error_code: 'local_database_error',
+    })
+    return { ok: false, error: 'local_database_error' }
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${MP_API_BASE}/checkout/preferences`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${MP_ACCESS_TOKEN}`,
@@ -176,7 +222,7 @@ export async function createPaymentPreference(opts: {
           currency_id: 'MXN',
           unit_price: amount / 100,
         }],
-        payer: { email: (await db.user.findUnique({ where: { id: opts.userId } }))?.email },
+        payer: { email },
         back_urls: {
           success: `${process.env.PUBLIC_URL || ''}/api/billing/success`,
           pending: `${process.env.PUBLIC_URL || ''}/api/billing/pending`,
@@ -188,28 +234,70 @@ export async function createPaymentPreference(opts: {
         metadata: { paymentId: payment.id, userId: opts.userId, planCode: opts.planCode },
       }),
     })
+  } catch {
+    logger.error('billing.mp_exception', {
+      payment_id: payment.id,
+      http_status: null,
+      error_code: 'mp_request_failed',
+    })
+    return { ok: false, error: 'mp_request_failed' }
+  }
 
-    if (!response.ok) {
-      const text = await response.text()
-      logger.error('billing.mp_create_failed', { payment_id: payment.id, status: response.status, body: text })
-      return { ok: false, error: `MP API error: ${response.status}` }
-    }
+  if (!response.ok) {
+    logger.error('billing.mp_create_failed', {
+      payment_id: payment.id,
+      http_status: response.status,
+      error_code: 'mp_http_error',
+    })
+    return { ok: false, error: 'mp_http_error' }
+  }
 
-    const data = await response.json()
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    logger.error('billing.mp_create_invalid_response', {
+      payment_id: payment.id,
+      http_status: response.status,
+      error_code: 'mp_invalid_response',
+    })
+    return { ok: false, error: 'mp_invalid_response' }
+  }
+
+  if (
+    !isRecord(data)
+    || typeof data.id !== 'string'
+    || typeof data.init_point !== 'string'
+  ) {
+    logger.error('billing.mp_create_invalid_response', {
+      payment_id: payment.id,
+      ...(isRecord(data) && typeof data.id === 'string' ? { external_id: data.id } : {}),
+      http_status: response.status,
+      error_code: 'mp_invalid_response',
+    })
+    return { ok: false, error: 'mp_invalid_response' }
+  }
+
+  try {
     await db.payment.update({
       where: { id: payment.id },
       data: { providerPaymentId: data.id },
     })
+  } catch {
+    logger.error('billing.mp_create_persist_failed', {
+      payment_id: payment.id,
+      external_id: data.id,
+      http_status: response.status,
+      error_code: 'local_persistence_failed',
+    })
+    return { ok: false, error: 'local_persistence_failed' }
+  }
 
-    return {
-      ok: true,
-      preferenceId: data.id,
-      initPoint: data.init_point,
-      sandboxInitPoint: data.sandbox_init_point,
-    }
-  } catch (error) {
-    logger.error('billing.mp_exception', { payment_id: payment.id, error: (error as Error).message }, error as Error)
-    return { ok: false, error: (error as Error).message }
+  return {
+    ok: true,
+    preferenceId: data.id,
+    initPoint: data.init_point,
+    ...(typeof data.sandbox_init_point === 'string' ? { sandboxInitPoint: data.sandbox_init_point } : {}),
   }
 }
 
@@ -411,17 +499,26 @@ export async function createPreapproval(opts: {
   const config = PLAN_CONFIG[opts.planCode]
   const amount = opts.cadence === 'annual' ? config.priceMxnCents * 10 : config.priceMxnCents  // 2 meses gratis en anual
 
-  const payment = await db.payment.create({
-    data: {
-      userId: opts.userId,
-      amountMxnCents: amount,
-      amountUsdCents: Math.ceil(amount / 17.2),
-      currency: 'MXN',
-      cadence: opts.cadence,
-      provider: 'mercado_pago',
-      status: 'pending',
-    },
-  })
+  let payment: { id: string }
+  try {
+    payment = await db.payment.create({
+      data: {
+        userId: opts.userId,
+        amountMxnCents: amount,
+        amountUsdCents: Math.ceil(amount / 17.2),
+        currency: 'MXN',
+        cadence: opts.cadence,
+        provider: 'mercado_pago',
+        status: 'pending',
+      },
+    })
+  } catch {
+    logger.error('billing.local_payment_create_failed', {
+      user_id: opts.userId,
+      error_code: 'local_database_error',
+    })
+    return { ok: false, error: 'local_database_error' }
+  }
 
   if (!MP_ACCESS_TOKEN) {
     logger.warn('billing.mp_preapproval_dev_mode', { user_id: opts.userId, payment_id: payment.id })
@@ -429,9 +526,20 @@ export async function createPreapproval(opts: {
     return { ok: true, initPoint: devInitPoint, dev: true }
   }
 
+  let user
   try {
-    const user = await db.user.findUnique({ where: { id: opts.userId } })
-    const response = await fetch(`${MP_API_BASE}/preapproval`, {
+    user = await db.user.findUnique({ where: { id: opts.userId } })
+  } catch {
+    logger.error('billing.local_payment_lookup_failed', {
+      payment_id: payment.id,
+      error_code: 'local_database_error',
+    })
+    return { ok: false, error: 'local_database_error' }
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${MP_API_BASE}/preapproval`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${MP_ACCESS_TOKEN}`,
@@ -452,30 +560,81 @@ export async function createPreapproval(opts: {
         metadata: { paymentId: payment.id, userId: opts.userId, planCode: opts.planCode },
       }),
     })
-
-    if (!response.ok) {
-      const text = await response.text()
-      logger.error('billing.mp_preapproval_create_failed', { payment_id: payment.id, status: response.status, body: text })
-      await db.payment.update({ where: { id: payment.id }, data: { status: 'failed', failureReason: `MP preapproval API error: ${response.status}` } })
-      return { ok: false, error: `MP API error: ${response.status}` }
-    }
-
-    const data = await response.json()
-    await db.payment.update({ where: { id: payment.id }, data: { providerPaymentId: data.id } })
-    logger.info('billing.preapproval_created', {
-      payment_id: payment.id, user_id: opts.userId, preapproval_id: data.id, cadence: opts.cadence,
+  } catch {
+    logger.error('billing.mp_preapproval_exception', {
+      payment_id: payment.id,
+      http_status: null,
+      error_code: 'mp_request_failed',
     })
-    await audit('billing.preapproval_created', {
-      userId: opts.userId,
-      resourceType: 'payment',
-      resourceId: payment.id,
-      metadata: { preapprovalId: data.id, planCode: opts.planCode, cadence: opts.cadence },
-    })
-    return { ok: true, preapprovalId: data.id, initPoint: data.init_point, dev: false }
-  } catch (error) {
-    logger.error('billing.mp_preapproval_exception', { payment_id: payment.id, error: (error as Error).message }, error as Error)
-    return { ok: false, error: (error as Error).message }
+    return { ok: false, error: 'mp_request_failed' }
   }
+
+  if (!response.ok) {
+    logger.error('billing.mp_preapproval_create_failed', {
+      payment_id: payment.id,
+      http_status: response.status,
+      error_code: 'mp_http_error',
+    })
+    try {
+      await db.payment.update({
+        where: { id: payment.id },
+        data: { status: 'failed', failureReason: 'mp_http_error' },
+      })
+    } catch {
+      logger.error('billing.mp_preapproval_failure_persist_failed', {
+        payment_id: payment.id,
+        http_status: response.status,
+        error_code: 'local_persistence_failed',
+      })
+      return { ok: false, error: 'local_persistence_failed' }
+    }
+    return { ok: false, error: 'mp_http_error' }
+  }
+
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    logger.error('billing.mp_preapproval_invalid_response', {
+      payment_id: payment.id,
+      http_status: response.status,
+      error_code: 'mp_invalid_response',
+    })
+    return { ok: false, error: 'mp_invalid_response' }
+  }
+
+  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.init_point !== 'string') {
+    logger.error('billing.mp_preapproval_invalid_response', {
+      payment_id: payment.id,
+      ...(isRecord(data) && typeof data.id === 'string' ? { external_id: data.id } : {}),
+      http_status: response.status,
+      error_code: 'mp_invalid_response',
+    })
+    return { ok: false, error: 'mp_invalid_response' }
+  }
+
+  try {
+    await db.payment.update({ where: { id: payment.id }, data: { providerPaymentId: data.id } })
+  } catch {
+    logger.error('billing.mp_preapproval_persist_failed', {
+      payment_id: payment.id,
+      external_id: data.id,
+      http_status: response.status,
+      error_code: 'local_persistence_failed',
+    })
+    return { ok: false, error: 'local_persistence_failed' }
+  }
+
+  logger.info('billing.preapproval_created', {
+    payment_id: payment.id, user_id: opts.userId, preapproval_id: data.id, cadence: opts.cadence,
+  })
+  await audit('billing.preapproval_created', {
+    userId: opts.userId,
+    resourceType: 'payment',
+    resourceId: payment.id,
+    metadata: { preapprovalId: data.id, planCode: opts.planCode, cadence: opts.cadence },
+  })
+  return { ok: true, preapprovalId: data.id, initPoint: data.init_point, dev: false }
 }
 
 // R31-c — procesa la notificación de preaprobación (webhook topic=preapproval):
@@ -496,12 +655,18 @@ export async function processPreapprovalWebhook(opts: { preapprovalId: string })
       headers: { 'Authorization': `Bearer ${MP_ACCESS_TOKEN}` },
     })
     if (!response.ok) {
-      logger.error('billing.preapproval_fetch_failed', { preapproval_id: opts.preapprovalId, status: response.status })
+      logger.error('billing.preapproval_fetch_failed', {
+        http_status: response.status,
+        error_code: 'mp_http_error',
+      })
       return { ok: false }
     }
     pre = await response.json()
-  } catch (error) {
-    logger.error('billing.preapproval_fetch_exception', { preapproval_id: opts.preapprovalId, error: (error as Error).message }, error as Error)
+  } catch {
+    logger.error('billing.preapproval_fetch_exception', {
+      http_status: null,
+      error_code: 'mp_request_failed',
+    })
     return { ok: false }
   }
 
@@ -617,7 +782,7 @@ export async function processRealPaymentWebhook(opts: {
   let mp: {
     id?: number | string
     status?: string
-    status_detail?: string
+    status_detail?: unknown
     external_reference?: string | null
     transaction_amount?: number
   }
@@ -626,12 +791,18 @@ export async function processRealPaymentWebhook(opts: {
       headers: { 'Authorization': `Bearer ${mpToken}` },
     })
     if (!response.ok) {
-      logger.error('billing.real_payment_fetch_failed', { provider_payment_id: opts.providerPaymentId, status: response.status })
+      logger.error('billing.real_payment_fetch_failed', {
+        http_status: response.status,
+        error_code: 'mp_http_error',
+      })
       return { ok: false, action: 'mp_fetch_failed' }
     }
     mp = await response.json()
-  } catch (error) {
-    logger.error('billing.real_payment_fetch_exception', { provider_payment_id: opts.providerPaymentId, error: (error as Error).message }, error as Error)
+  } catch {
+    logger.error('billing.real_payment_fetch_exception', {
+      http_status: null,
+      error_code: 'mp_request_failed',
+    })
     return { ok: false, action: 'mp_fetch_exception' }
   }
 
@@ -677,7 +848,7 @@ export async function processRealPaymentWebhook(opts: {
     paymentId: payment.id,
     providerPaymentId: String(mp.id ?? opts.providerPaymentId),
     status: mapped,
-    failureReason: mapped === 'failed' ? (mp.status_detail || mpStatus) : undefined,
+    failureReason: mapped === 'failed' ? safeMpFailureReason(mp.status_detail) : undefined,
   })
 
   logger.info('billing.real_payment_webhook_processed', {
