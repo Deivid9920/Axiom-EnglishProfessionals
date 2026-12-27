@@ -198,7 +198,8 @@ export async function audit(
     requestId?: string
     metadata?: Record<string, unknown>
   },
-  cliente: DbCliente = db,
+  cliente: Pick<DbCliente, 'auditLog'> = db,
+  opts: { strict?: boolean } = {},
 ) {
   try {
     await cliente.auditLog.create({
@@ -215,6 +216,7 @@ export async function audit(
     })
   } catch (error) {
     logger.error('audit.write_failed', { action, error: (error as Error).message }, error as Error)
+    if (opts.strict) throw error
   }
 }
 

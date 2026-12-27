@@ -16,8 +16,14 @@ import {
 import { PLAN_CONFIG } from '@/lib/billing'
 import { prisma } from '../setup'
 import { hashPassword } from '@/lib/auth'
+import {
+  installReleaseFailpoint,
+  releaseFailpointMessage,
+  type ReleaseFailpoint,
+} from '../membership-release-failpoint'
 
 const PASSWORD = 'ClaveSegura#123'
+const DAY_MS = 24 * 60 * 60 * 1000
 
 async function seed(opts: { seats?: number; staffSeats?: number } = {}) {
   for (const name of ['STUDENT', 'COORDINADOR', 'MAESTRO', 'ADMIN']) {
@@ -150,6 +156,15 @@ describe('Fase 4: invariantes de congelacion y restauracion', () => {
       where: { userId: fx.student1.id, isActive: true, kind: 'commercial' },
     })
     expect(activas).toBe(1)
+    expect(await prisma.operacionRemota.count({
+      where: { referenciaRemota: 'mp-liberar-idempotente', operacion: 'reactivar' },
+    })).toBe(1)
+    expect(await prisma.auditLog.count({
+      where: {
+        action: 'membership.institutional_released',
+        resourceId: fx.student1.id,
+      },
+    })).toBe(1)
   })
 
   test('dos liberaciones concurrentes reactivan una sola vez', async () => {
@@ -180,16 +195,26 @@ describe('Fase 4: invariantes de congelacion y restauracion', () => {
 
     const exitosas = [a, b].filter(r => r.ok).length
     expect(exitosas).toBe(1)
+    expect([a, b].filter(r => !r.ok)).toHaveLength(1)
 
     const comerciales = await prisma.userMembership.count({
       where: { userId: fx.student1.id, isActive: true, kind: 'commercial' },
     })
     expect(comerciales).toBe(1)
+    expect(await prisma.userMembership.count({
+      where: { userId: fx.student1.id, isActive: true, kind: 'institutional' },
+    })).toBe(0)
 
     const reactivaciones = await prisma.operacionRemota.count({
       where: { referenciaRemota: 'mp-liberar-concurrente', operacion: 'reactivar' },
     })
     expect(reactivaciones).toBe(1)
+    expect(await prisma.auditLog.count({
+      where: {
+        action: 'membership.institutional_released',
+        resourceId: fx.student1.id,
+      },
+    })).toBe(1)
   })
 
   test('la reactivacion local y su operacion remota confirman juntas', async () => {
@@ -210,9 +235,21 @@ describe('Fase 4: invariantes de congelacion y restauracion', () => {
     await freezeProForInstitution({
       actorId: fx.coordinator.id, userId: fx.student1.id, institutionId: fx.institution.id,
     })
-    const res = await releaseInstitutionMembership({
-      actorId: fx.coordinator.id, userId: fx.student1.id,
-    })
+    const fetchOriginal = globalThis.fetch
+    let fetchCalls = 0
+    globalThis.fetch = async () => {
+      fetchCalls++
+      return new Response('{}', { status: 200 })
+    }
+    let res: Awaited<ReturnType<typeof releaseInstitutionMembership>>
+    try {
+      res = await releaseInstitutionMembership({
+        actorId: fx.coordinator.id, userId: fx.student1.id,
+      })
+    } finally {
+      globalThis.fetch = fetchOriginal
+    }
+    expect(fetchCalls).toBe(0)
     expect(res.ok).toBe(true)
     if (!res.ok) return
 
@@ -275,6 +312,97 @@ describe('Fase 4: invariantes de congelacion y restauracion', () => {
     expect(restaurada.frozenAt).toBeNull()
     expect(restaurada.frozenRemainingDays).toBeNull()
     expect(restaurada.frozenAutoRenew).toBeNull()
+  })
+})
+
+describe('liberacion institucional transaccional', () => {
+  const failpoints: ReleaseFailpoint[] = [
+    'institutional-revocation',
+    'subscription-restoration',
+    'commercial-membership',
+    'audit-log',
+    'remote-outbox',
+  ]
+
+  test.each(failpoints)('revierte todos los cambios si falla %s', async point => {
+    const fx = await seed()
+    const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })
+    const subscription = await prisma.subscription.create({
+      data: {
+        userId: fx.student1.id,
+        planId: pro.id,
+        status: 'active',
+        cadence: 'monthly',
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: new Date(Date.now() + 45 * DAY_MS),
+        mercadoPagoSubscriptionId: `mp-release-${point}`,
+      },
+    })
+    await freezeProForInstitution({
+      actorId: fx.coordinator.id,
+      userId: fx.student1.id,
+      institutionId: fx.institution.id,
+    })
+
+    const institutional = await prisma.userMembership.findFirstOrThrow({
+      where: { userId: fx.student1.id, kind: 'institutional', isActive: true },
+    })
+    const auditCount = await prisma.auditLog.count({
+      where: {
+        action: 'membership.institutional_released',
+        resourceId: fx.student1.id,
+      },
+    })
+    const removeFailpoint = await installReleaseFailpoint(
+      prisma,
+      'sqlite',
+      point,
+      {
+        institutionalMembershipId: institutional.id,
+        subscriptionId: subscription.id,
+        userId: fx.student1.id,
+      },
+    )
+    const fetchOriginal = globalThis.fetch
+    let fetchCalls = 0
+    globalThis.fetch = async () => {
+      fetchCalls++
+      return new Response('{}', { status: 200 })
+    }
+
+    try {
+      await expect(releaseInstitutionMembership({
+        actorId: fx.coordinator.id,
+        userId: fx.student1.id,
+      })).rejects.toThrow(releaseFailpointMessage(point))
+    } finally {
+      globalThis.fetch = fetchOriginal
+      await removeFailpoint()
+    }
+
+    expect(fetchCalls).toBe(0)
+    const stillInstitutional = await prisma.userMembership.findUniqueOrThrow({
+      where: { id: institutional.id },
+    })
+    const stillFrozen = await prisma.subscription.findUniqueOrThrow({
+      where: { id: subscription.id },
+    })
+    expect(stillInstitutional.isActive).toBe(true)
+    expect(stillInstitutional.endsAt).toBeNull()
+    expect(stillFrozen.status).toBe('frozen')
+    expect(stillFrozen.frozenRemainingDays).toBeGreaterThan(0)
+    expect(await prisma.userMembership.count({
+      where: { userId: fx.student1.id, kind: 'commercial', isActive: true },
+    })).toBe(0)
+    expect(await prisma.auditLog.count({
+      where: {
+        action: 'membership.institutional_released',
+        resourceId: fx.student1.id,
+      },
+    })).toBe(auditCount)
+    expect(await prisma.operacionRemota.count({
+      where: { subscriptionId: subscription.id, operacion: 'reactivar' },
+    })).toBe(0)
   })
 })
 
@@ -549,6 +677,48 @@ describe('Fase 5: licencias y plazas', () => {
 })
 
 describe('Fase 6: prioridad institucional sobre Individual Pro', () => {
+  test('la auditoria de aprobacion registra que Pro quedo congelado', async () => {
+    const fx = await seed()
+    const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })
+    await prisma.subscription.create({
+      data: {
+        userId: fx.student1.id,
+        planId: pro.id,
+        status: 'active',
+        cadence: 'monthly',
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: new Date(Date.now() + 45 * DAY_MS),
+      },
+    })
+    const solicitud = await createEnrollmentRequest({
+      actorId: fx.coordinator.id,
+      actorInstitutionId: fx.institution.id,
+      studentId: fx.student1.id,
+    })
+    if (!solicitud.ok) throw new Error('setup')
+
+    const resultado = await approveEnrollmentRequest({
+      actorId: fx.coordinator.id,
+      actorInstitutionId: fx.institution.id,
+      requestId: solicitud.requestId,
+    })
+    expect(resultado.ok).toBe(true)
+    if (!resultado.ok) return
+
+    const auditoria = await prisma.auditLog.findFirstOrThrow({
+      where: {
+        action: 'enrollment.approved',
+        resourceType: 'student_license',
+        resourceId: resultado.licenseId,
+      },
+    })
+    expect(JSON.parse(auditoria.metadataJson ?? '{}')).toMatchObject({
+      requestId: solicitud.requestId,
+      studentId: fx.student1.id,
+      proFrozen: true,
+    })
+  })
+
   test('la afiliacion institucional congela Pro conservando el tiempo restante', async () => {
     const fx = await seed()
     const pro = await prisma.plan.findUniqueOrThrow({ where: { code: 'pro' } })

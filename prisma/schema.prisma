@@ -196,10 +196,10 @@ model OperacionRemota {
   intentos    Int       @default(0)
   nextRetryAt DateTime?
 
-  // Sello del worker que reclamo la fila. Si un proceso muere entre el reclamo
-  // y la escritura final, la fila queda 'procesando' con claimedAt vencido y se
-  // vuelve a reclamar: la operacion no se pierde ni se duplica.
+  // Lease y propietario del reclamo actual. Las escrituras finales deben
+  // comprobar claimToken para no aceptar resultados de un worker antiguo.
   claimedAt DateTime?
+  claimToken String?
 
   // Resultado real de la ultima ejecucion. `ultimoError` solo guarda el mensaje
   // del proveedor o de red; nunca el token de acceso.

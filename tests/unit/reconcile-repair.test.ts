@@ -4,7 +4,7 @@
 // un webhook perdido (MP approved vs interno pending → suscripción aplicada) y
 // huérfano sin Payment interno (payment_not_resolved, sin inventar registros).
 import { describe, test, expect, vi, afterEach } from 'vitest'
-import { repairReconciledPayment } from '@/lib/billing/reconcile'
+import { reconcileMpPayments, repairReconciledPayment } from '@/lib/billing/reconcile'
 import { seedPlans } from '@/lib/billing'
 import { prisma } from '../setup'
 import { hashPassword } from '@/lib/auth'
@@ -49,6 +49,27 @@ async function seedSubscriberAndPendingPayment(email: string, providerPaymentId:
 }
 
 describe('R34-a — repairReconciledPayment', () => {
+  test('el fallo de consulta no registra mensajes arbitrarios del proveedor', async () => {
+    process.env.MERCADO_PAGO_ACCESS_TOKEN = 'TEST-MP-TOKEN-r34'
+    const rawError = 'private provider diagnostic'
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      const resultado = await reconcileMpPayments({
+        fetchFn: vi.fn(async () => {
+          throw new Error(rawError)
+        }) as unknown as typeof fetch,
+      })
+
+      expect(resultado).toEqual({ ok: false, error: 'mp_fetch_exception' })
+      const logs = JSON.stringify(consoleError.mock.calls)
+      expect(logs).toContain('mp_request_failed')
+      expect(logs).not.toContain(rawError)
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
   test('sin token (dev) responde dev_skip y audita la intención de reparación', async () => {
     const fetchSpy = vi.fn() // no debe llamarse
     const res = await repairReconciledPayment({ providerPaymentId: 'MP-R34-DEV', fetchFn: fetchSpy as unknown as typeof fetch })

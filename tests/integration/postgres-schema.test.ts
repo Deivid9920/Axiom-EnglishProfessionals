@@ -13,6 +13,7 @@
 import { describe, expect, test, beforeAll, afterAll } from 'vitest'
 import { join } from 'node:path'
 import { assertDockerAvailable, startPostgresForTests } from '../postgres-container'
+import { PG_TEST_CLIENT_PATH } from '../../scripts/postgres-client-paths'
 
 let teardown: (() => Promise<void>) | null = null
 let prisma: any = null
@@ -21,7 +22,7 @@ beforeAll(async () => {
   await assertDockerAvailable()
   const env = await startPostgresForTests()
   const { PrismaClient } = await import(
-    join(process.cwd(), 'node_modules', '.prisma-pg-test', 'client', 'index.js')
+    join(process.cwd(), ...PG_TEST_CLIENT_PATH, 'index.js')
   )
   prisma = new PrismaClient({ datasources: { db: { url: env.databaseUrl } } })
   await prisma.$connect()

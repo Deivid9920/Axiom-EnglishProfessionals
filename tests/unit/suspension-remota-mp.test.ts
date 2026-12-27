@@ -24,6 +24,7 @@ const ORIGINAL_TOKEN = process.env.MERCADO_PAGO_ACCESS_TOKEN
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   if (ORIGINAL_TOKEN === undefined) delete process.env.MERCADO_PAGO_ACCESS_TOKEN
   else process.env.MERCADO_PAGO_ACCESS_TOKEN = ORIGINAL_TOKEN
 })
@@ -32,10 +33,10 @@ function mockFetch(respuesta: { ok: boolean; status: number; cuerpo: unknown }) 
   const fetchMock = vi.fn(async () => ({
     ok: respuesta.ok,
     status: respuesta.status,
-    text: async () =>
-      typeof respuesta.cuerpo === 'string'
-        ? respuesta.cuerpo
-        : JSON.stringify(respuesta.cuerpo),
+    json: async () => {
+      if (typeof respuesta.cuerpo === 'string') return JSON.parse(respuesta.cuerpo)
+      return respuesta.cuerpo
+    },
   }))
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -88,25 +89,51 @@ describe('pausa de cobros', () => {
     expect(JSON.parse(String(init.body))).toEqual({ status: 'authorized' })
   })
 
-  test('una respuesta vacia del proveedor no inventa el estado', async () => {
+  test('una respuesta vacia del proveedor no confirma la operacion', async () => {
     mockFetch({ ok: true, status: 200, cuerpo: '' })
 
     const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
 
-    // El estado esperado se usa como respaldo, no como dato confirmado: el
-    // resultado sigue siendo ok porque el proveedor acepto la operacion.
-    expect(resultado.ok).toBe(true)
-    expect(resultado.estadoRemoto).toBe('paused')
+    expect(resultado).toEqual({
+      ok: false,
+      codigoError: 'mp_invalid_response',
+      httpStatus: 200,
+    })
+  })
+
+  test('un estado remoto distinto al solicitado no se considera éxito', async () => {
+    mockFetch({ ok: true, status: 200, cuerpo: { status: 'authorized' } })
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
+
+    expect(resultado).toEqual({
+      ok: false,
+      codigoError: 'mp_status_mismatch',
+      httpStatus: 200,
+    })
+  })
+
+  test('un 2xx sin estado remoto no se considera éxito', async () => {
+    mockFetch({ ok: true, status: 204, cuerpo: '' })
+
+    const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
+
+    expect(resultado.ok).toBe(false)
+    expect(resultado.codigoError).toBe('mp_invalid_response')
+    expect(resultado.httpStatus).toBe(204)
   })
 
   test('un rechazo del proveedor se propaga como fallo, nunca como exito', async () => {
-    mockFetch({ ok: false, status: 400, cuerpo: { message: 'invalid status' } })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockFetch({ ok: false, status: 400, cuerpo: { message: 'sensitive provider response' } })
 
     const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
 
     expect(resultado.ok).toBe(false)
     expect(resultado.omitida).toBeUndefined()
-    expect(resultado.error).toContain('400')
+    expect(resultado.codigoError).toBe('mp_http_error')
+    expect(resultado.httpStatus).toBe(400)
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain('sensitive provider response')
   })
 
   test('un error de red se propaga como fallo', async () => {
@@ -120,7 +147,21 @@ describe('pausa de cobros', () => {
     const resultado = await suspenderCobrosRemotos(PREAPPROVAL, 'pausar')
 
     expect(resultado.ok).toBe(false)
-    expect(resultado.error).toBe('socket cerrado')
+    expect(resultado.codigoError).toBe('mp_network_error')
+  })
+
+  test('los logs de error contienen sólo id interno, estado HTTP y código controlado', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockFetch({ ok: false, status: 503, cuerpo: { message: 'provider detail must not leak' } })
+
+    await suspenderCobrosRemotos(PREAPPROVAL, 'pausar', { operationId: 'internal-operation-1' })
+
+    const logs = JSON.stringify(consoleError.mock.calls)
+    expect(logs).toContain('internal-operation-1')
+    expect(logs).toContain('503')
+    expect(logs).toContain('mp_http_error')
+    expect(logs).not.toContain(PREAPPROVAL)
+    expect(logs).not.toContain('provider detail must not leak')
   })
 
   test('sin credenciales la operacion se omite y no se llama al proveedor', async () => {
@@ -131,6 +172,7 @@ describe('pausa de cobros', () => {
 
     expect(resultado.ok).toBe(false)
     expect(resultado.omitida).toBe(true)
+    expect(resultado.codigoError).toBe('mp_credentials_missing')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

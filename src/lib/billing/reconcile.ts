@@ -111,8 +111,11 @@ export async function reconcileMpPayments(opts?: {
     }
     const payload = (await response.json()) as { results?: MpSearchPayment[] }
     results = Array.isArray(payload.results) ? payload.results : []
-  } catch (error) {
-    logger.error('billing.reconcile_fetch_exception', { error: (error as Error).message }, error as Error)
+  } catch {
+    logger.error('billing.reconcile_fetch_exception', {
+      http_status: null,
+      error_code: 'mp_request_failed',
+    })
     return { ok: false, error: 'mp_fetch_exception' }
   }
 

@@ -77,15 +77,46 @@ Patrón outbox, implementado en `src/lib/billing/outbox.ts`:
 | Paso | Dónde | Por qué |
 |---|---|---|
 | Encolar | dentro de la transacción local | El commit confirma congelación y operación remota juntas |
-| Reclamar | worker, `updateMany` condicionado a estado | Dos workers no ejecutan la misma operación dos veces |
+| Reclamar | worker, `updateMany` condicionado a estado, lease y `claimToken` | Un solo worker conserva la propiedad de cada reclamo |
 | Ejecutar | fuera de la transacción, con `AbortSignal` de 10 s | La aprobación local no depende del proveedor |
-| Registrar | estado real del proveedor | El resultado no se inventa |
+| Registrar | actualización condicionada a id y `claimToken` | Un worker antiguo no puede sobrescribir al dueño actual |
 
 Estados y calendario: `pendiente` -> `procesando` -> `aplicada`, con la variante
 `omitida` (sin credenciales, no consume calendario) y `fallida` (calendario
 agotado en `[1, 5, 20, 60]` minutos, visible para reconciliación). Una fila
-`procesando` con `claimedAt` vencido a los 5 minutos se recupera: la operación
-no se pierde si el worker muere entre el reclamo y la escritura final.
+`procesando` con `claimedAt` vencido a los 5 minutos se recupera con un token
+nuevo, condicionando la recuperación al `claimedAt` que se leyó. El timeout de
+Mercado Pago es de 10 segundos, menor que el lease. Antes de enviar la llamada,
+el worker vuelve a comprobar que conserva el token.
+
+Las operaciones activas de una misma preaprobación se procesan en orden: una
+operación posterior no se reclama mientras una anterior siga `pendiente` o
+`procesando`.
+
+El token protege la base local, no puede revertir una llamada remota ya iniciada.
+Si el lease vence mientras esa llamada sigue en curso, el proveedor podría
+aplicarla aunque el worker pierda la propiedad; la actualización local del worker
+antiguo se descarta.
+
+Antes de aplicar la migración `20261224000000_outbox_claim_token`, detener todos
+los workers de la versión anterior y esperar a que terminen. Esos workers no
+validan `claimToken`; mantenerlos activos durante el despliegue permitiría que
+escribieran resultados sin comprobar la propiedad. Aplicar las migraciones
+aditivas de SQLite y PostgreSQL antes de iniciar los workers nuevos.
+
+No existe una conciliación periódica que consulte el estado de la preaprobación
+en Mercado Pago y lo compare con la suscripción local o la outbox. `reconcileMpPayments()`
+concilia pagos contra `Payment`; el webhook de preaprobación consulta el estado
+remoto para procesar ese evento, pero no es una conciliación de estados. La
+detección y reparación de divergencias de suscripción sigue siendo manual y
+queda fuera de este bloque.
+
+Una operación `fallida` es terminal para el worker: no bloquea operaciones
+posteriores de la misma preaprobación y no se reencola automáticamente. Se
+muestra en el listado de operaciones pendientes de resolución, pero no hay una
+acción de reencolado implementada. Antes de cualquier reparación manual hay que
+consultar el estado actual en Mercado Pago; un fallo de red puede haber ocurrido
+después de que el proveedor aplicara la operación.
 
 Qué devuelve el llamador, y qué no:
 
@@ -95,6 +126,8 @@ Qué devuelve el llamador, y qué no:
 - `approveEnrollmentRequest()` propaga ambos campos con el mismo criterio.
 - `releaseInstitutionMembership()` encola la reanudación con el cliente
   transaccional y devuelve `operacionRemotaId`.
+- En la revisión del código de esta PR no hay llamadores de producción de
+  `releaseInstitutionMembership()`; las referencias existentes son pruebas.
 - El worker se invoca desde `POST /api/billing/cron/renewals` e informa
   `outboxRemoto` (procesadas, aplicadas, omitidas, reagendadas, fallidas).
 
@@ -182,3 +215,32 @@ escritores por construcción.
 
 Ambos caminos fallan con error si los índices no quedan instalados; una prueba
 nunca continúa en silencio sobre un motor distinto del previsto.
+
+## 9. Identificadores de conciliación en eventos y logs
+
+Se conservan identificadores internos y del proveedor para poder relacionar
+eventos, filas locales y recursos de Mercado Pago sin almacenar cuerpos de
+respuesta ni errores arbitrarios:
+
+| Identificador | Dónde aparece | Motivo |
+|---|---|---|
+| `event_id` | Fallos de emisión/consumo de eventos | Ubica el registro `SystemEvent` para reintento o diagnóstico. |
+| `payment_id` / `paymentId` | Logs y eventos de facturación | Identifica el `Payment` local; también permite resolver `external_reference`. |
+| `subscription_id` | Logs de renovación y preaprobación | Relaciona el ciclo local de suscripción con pagos y cambios de estado. |
+| `user_id` / `userId` | Logs y payloads de eventos de facturación | Identifica internamente al titular para soporte y procesamiento; no es correo ni nombre. |
+| `provider_payment_id` | Webhook, conciliación y reparación | Identifica el pago de Mercado Pago para resolverlo cuando falta `external_reference`; el mismo campo local también conserva el ID de preferencia al crear el checkout. |
+| `preapproval_id` | Alta, webhook y conciliación de preaprobaciones | Identifica el recurso recurrente remoto que debe vincularse con la suscripción local. |
+| `external_id` | Respuesta inválida o fallo de persistencia tras respuesta válida | Permite buscar y conciliar en Mercado Pago un recurso que pudo crearse aunque fallara la escritura local. |
+| `operacion_id` / `operation_id` | Logs de outbox y suspensión remota | Identifica la fila local exacta sin exponer la referencia remota almacenada en la outbox. |
+
+Los logs de outbox conservan además `remote_action`, `attempt`, `http_status` y
+`error_code`: describen el intento sin guardar el cuerpo HTTP ni mensajes libres
+del proveedor. La fila de outbox conserva `referenciaRemota` porque el worker
+necesita el identificador de preaprobación para construir la llamada remota.
+Los eventos persistidos `PAYMENT_SUCCEEDED` y `PAYMENT_FAILED` conservan
+`paymentId` y `userId` para correlacionar el evento con su pago y titular;
+`event_id` identifica la fila `SystemEvent` para diagnóstico y replay. En el
+flujo real de Mercado Pago, la razón de rechazo se reduce a un código permitido.
+Los identificadores no son credenciales; el acceso y la retención de logs deben
+seguir restringidos. No se registran tokens, datos del pagador ni respuestas
+completas de Mercado Pago.

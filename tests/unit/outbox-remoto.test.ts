@@ -8,13 +8,14 @@
 //
 // El ejecutor del proveedor se inyecta: ninguna prueba realiza llamadas reales
 // a Mercado Pago ni utiliza credenciales.
-import { describe, expect, test, beforeEach, afterEach } from 'vitest'
+import { describe, expect, test, beforeEach, afterEach, vi } from 'vitest'
 import {
   encolarOperacionRemota,
   procesarOutboxRemoto,
   nextOutboxRetry,
   listarOperacionesRemotasPendientes,
   OUTBOX_RETRY_SCHEDULE_MINUTES,
+  OUTBOX_REQUEST_TIMEOUT_MS,
   OUTBOX_CLAIM_LEASE_MINUTES,
 } from '@/lib/billing/outbox'
 import { getOrCreateIsolatedTestDatabase } from '../test-database'
@@ -25,11 +26,19 @@ const aislada = getOrCreateIsolatedTestDatabase('unit')
 const cliente: DbCliente = new PrismaClient({
   datasources: { db: { url: aislada.databaseUrl } },
 })
+const ORIGINAL_TOKEN = process.env.MERCADO_PAGO_ACCESS_TOKEN
 
 beforeEach(async () => {
   // La base aislada se comparte entre ficheros del mismo proceso: partir de una
   // cola vacia hace que cada caso cuente solo lo que encola el mismo.
   await cliente.operacionRemota.deleteMany({})
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  if (ORIGINAL_TOKEN === undefined) delete process.env.MERCADO_PAGO_ACCESS_TOKEN
+  else process.env.MERCADO_PAGO_ACCESS_TOKEN = ORIGINAL_TOKEN
 })
 
 describe('nextOutboxRetry — calendario de reintentos', () => {
@@ -44,6 +53,15 @@ describe('nextOutboxRetry — calendario de reintentos', () => {
     const agotado = nextOutboxRetry(OUTBOX_RETRY_SCHEDULE_MINUTES.length, base)
     expect(agotado.exhausted).toBe(true)
     expect(agotado.nextRetryAt).toBeNull()
+  })
+
+  test('el tiempo total de espera hasta el ultimo reintento es 86 minutos', () => {
+    expect(OUTBOX_RETRY_SCHEDULE_MINUTES.reduce((total, minutos) => total + minutos, 0)).toBe(86)
+  })
+
+  test('el timeout del proveedor es al menos diez veces menor que el lease', () => {
+    expect(OUTBOX_REQUEST_TIMEOUT_MS)
+      .toBeLessThan(OUTBOX_CLAIM_LEASE_MINUTES * 60_000 / 10)
   })
 
   test('mas alla del calendario sigue agotado, no vuelve a replanificar', () => {
@@ -85,7 +103,6 @@ describe('encolarOperacionRemota — atomicidad con la operacion local', () => {
       operacion: 'pausar',
       userId: usuario.id,
       subscriptionId: suscripcion.id,
-      nota: 'pausa por afiliacion institucional',
     })
 
     const fila = await cliente.operacionRemota.findUnique({ where: { id } })
@@ -94,8 +111,7 @@ describe('encolarOperacionRemota — atomicidad con la operacion local', () => {
     expect(fila?.referenciaRemota).toBe('preapproval-a')
     expect(fila?.userId).toBe(usuario.id)
     expect(fila?.subscriptionId).toBe(suscripcion.id)
-    // La nota es contexto: nunca debe sustituir al resultado real del proveedor.
-    expect(fila?.ultimoError).toBe('pausa por afiliacion institucional')
+    expect(fila?.ultimoError).toBeNull()
     expect(fila?.estadoRemoto).toBeNull()
   })
 
@@ -161,7 +177,7 @@ describe('procesarOutboxRemoto — ejecucion y resultado real', () => {
 
     const resultado = await procesarOutboxRemoto({
       cliente,
-      ejecutor: async () => ({ ok: false, omitida: true, error: 'Credenciales de Mercado Pago no configuradas' }),
+      ejecutor: async () => ({ ok: false, omitida: true, codigoError: 'mp_credentials_missing' }),
     })
 
     expect(resultado.omitidas).toBe(1)
@@ -170,6 +186,7 @@ describe('procesarOutboxRemoto — ejecucion y resultado real', () => {
     expect(fila?.estado).toBe('omitida')
     expect(fila?.intentos).toBe(0)
     expect(fila?.nextRetryAt).toBeNull()
+    expect(fila?.ultimoError).toBe('mp_credentials_missing')
   })
 
   test('un fallo del proveedor reprograma con backoff y conserva el numero de intento', async () => {
@@ -178,17 +195,22 @@ describe('procesarOutboxRemoto — ejecucion y resultado real', () => {
       operacion: 'pausar',
     })
     const ahora = new Date('2026-12-17T00:00:00Z')
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     const primero = await procesarOutboxRemoto({
       now: ahora,
       cliente,
-      ejecutor: async () => ({ ok: false, error: 'Mercado Pago rechazo la operacion (500)' }),
+      ejecutor: async () => ({ ok: false, codigoError: 'mp_http_error', httpStatus: 500 }),
     })
     expect(primero.reagendadas).toBe(1)
 
     let fila = await cliente.operacionRemota.findUnique({ where: { id } })
     expect(fila?.estado).toBe('pendiente')
     expect(fila?.intentos).toBe(1)
+    expect(fila?.ultimoError).toBe('http_500_mp_http_error')
+    const log = String(consoleWarn.mock.calls[0]?.[0] ?? '')
+    expect(log).toContain('"remote_action":"pausar"')
+    expect(log).toContain('"attempt":1')
     expect(fila?.nextRetryAt?.toISOString()).toBe(
       new Date(ahora.getTime() + OUTBOX_RETRY_SCHEDULE_MINUTES[0]! * 60_000).toISOString(),
     )
@@ -222,7 +244,7 @@ describe('procesarOutboxRemoto — ejecucion y resultado real', () => {
       const ciclo = await procesarOutboxRemoto({
         now: ahora,
         cliente,
-        ejecutor: async () => ({ ok: false, error: 'Mercado Pago rechazo la operacion (500)' }),
+        ejecutor: async () => ({ ok: false, codigoError: 'mp_http_error', httpStatus: 500 }),
       })
       if (i < OUTBOX_RETRY_SCHEDULE_MINUTES.length - 1) expect(ciclo.reagendadas).toBe(1)
       ahora = new Date(ahora.getTime() + 60 * 60_000)
@@ -230,7 +252,7 @@ describe('procesarOutboxRemoto — ejecucion y resultado real', () => {
     const agotado = await procesarOutboxRemoto({
       now: ahora,
       cliente,
-      ejecutor: async () => ({ ok: false, error: 'Mercado Pago rechazo la operacion (500)' }),
+      ejecutor: async () => ({ ok: false, codigoError: 'mp_http_error', httpStatus: 500 }),
     })
     expect(agotado.fallidas).toBe(1)
     const fila = await cliente.operacionRemota.findUnique({ where: { id } })
@@ -249,7 +271,7 @@ describe('procesarOutboxRemoto — ejecucion y resultado real', () => {
     const resultado = await procesarOutboxRemoto({
       cliente,
       ejecutor: async op => {
-        if (op.referenciaRemota === 'preapproval-g') throw new Error('Fallo de red simulado')
+        if (op.referenciaRemota === 'preapproval-g') throw new Error('private network details')
         return { ok: true, estadoRemoto: 'paused' }
       },
     })
@@ -259,7 +281,81 @@ describe('procesarOutboxRemoto — ejecucion y resultado real', () => {
 
     const fallida = await cliente.operacionRemota.findUnique({ where: { id: buena } })
     expect(fallida?.estado).toBe('pendiente')
-    expect(fallida?.ultimoError).toBe('Fallo de red simulado')
+    expect(fallida?.ultimoError).toBe('executor_error')
+  })
+
+  test('un estado de éxito ausente o incompatible no aplica la operación', async () => {
+    const sinEstado = await encolarOperacionRemota(cliente, {
+      referenciaRemota: 'preapproval-no-status',
+      operacion: 'pausar',
+    })
+    const estadoIncorrecto = await encolarOperacionRemota(cliente, {
+      referenciaRemota: 'preapproval-wrong-status',
+      operacion: 'pausar',
+    })
+
+    const resultado = await procesarOutboxRemoto({
+      cliente,
+      ejecutor: async op => op.referenciaRemota === 'preapproval-no-status'
+        ? { ok: true }
+        : { ok: true, estadoRemoto: 'authorized' },
+    })
+
+    expect(resultado.reagendadas).toBe(2)
+    const filas = await cliente.operacionRemota.findMany({
+      where: { id: { in: [sinEstado, estadoIncorrecto] } },
+      orderBy: { referenciaRemota: 'asc' },
+    })
+    expect(filas.map(fila => [fila.estado, fila.ultimoError])).toEqual([
+      ['pendiente', 'mp_status_missing'],
+      ['pendiente', 'mp_status_mismatch'],
+    ])
+  })
+
+  test('el ejecutor no puede persistir texto arbitrario como código de error', async () => {
+    const id = await encolarOperacionRemota(cliente, {
+      referenciaRemota: 'preapproval-untrusted-code',
+      operacion: 'pausar',
+    })
+
+    await procesarOutboxRemoto({
+      cliente,
+      ejecutor: async () => ({
+        ok: false,
+        codigoError: 'sensitive provider detail',
+      }),
+    })
+
+    const fila = await cliente.operacionRemota.findUnique({ where: { id } })
+    expect(fila?.ultimoError).toBe('unknown_error')
+  })
+
+  test('el ejecutor HTTP predeterminado usa fetch simulado y persiste sólo códigos seguros', async () => {
+    process.env.MERCADO_PAGO_ACCESS_TOKEN = 'token-de-prueba'
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 502,
+      json: async () => ({ message: 'sensitive provider response' }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const id = await encolarOperacionRemota(cliente, {
+      referenciaRemota: 'private-preapproval-reference',
+      operacion: 'pausar',
+    })
+
+    const resultado = await procesarOutboxRemoto({ cliente })
+
+    expect(resultado.reagendadas).toBe(1)
+    const fila = await cliente.operacionRemota.findUnique({ where: { id } })
+    expect(fila?.ultimoError).toBe('http_502_mp_http_error')
+    const logs = JSON.stringify(consoleError.mock.calls)
+    expect(logs).toContain(id)
+    expect(logs).toContain('502')
+    expect(logs).toContain('mp_http_error')
+    expect(logs).not.toContain('private-preapproval-reference')
+    expect(logs).not.toContain('sensitive provider response')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -268,7 +364,10 @@ describe('procesarOutboxRemoto — reclamo exclusivo y recuperacion de huerfanos
     await encolarOperacionRemota(cliente, { referenciaRemota: 'preapproval-i', operacion: 'pausar' })
     // Retardo para hacer determinista la ventana: ambos leen 'pendiente' antes de
     // que cualquiera escriba 'procesando'.
-    const ejecutorLento = async (op: { referenciaRemota: string }) => {
+    const claimTokens: string[] = []
+    const ejecutorLento = async (op: { id: string; referenciaRemota: string }) => {
+      const fila = await cliente.operacionRemota.findUnique({ where: { id: op.id } })
+      if (fila?.claimToken) claimTokens.push(fila.claimToken)
       await new Promise(r => setTimeout(r, 40))
       return { ok: true, estadoRemoto: 'paused', referenciaRemota: op.referenciaRemota }
     }
@@ -279,10 +378,13 @@ describe('procesarOutboxRemoto — reclamo exclusivo y recuperacion de huerfanos
     // La operacion se reclama una sola vez: el reparto suma exactamente una.
     expect(a.procesadas + b.procesadas).toBe(1)
     expect(a.aplicadas + b.aplicadas).toBe(1)
+    expect(claimTokens).toHaveLength(1)
+    expect(claimTokens[0]).toMatch(/^[0-9a-f-]{36}$/i)
 
     const filas = await cliente.operacionRemota.findMany({ where: { referenciaRemota: 'preapproval-i' } })
     expect(filas).toHaveLength(1)
     expect(filas[0]?.estado).toBe('aplicada')
+    expect(filas[0]?.claimToken).toBeNull()
   })
 
   test(`una fila 'procesando' con claimedAt vencido se recupera y no se pierde`, async () => {
@@ -302,6 +404,77 @@ describe('procesarOutboxRemoto — reclamo exclusivo y recuperacion de huerfanos
     expect(resultado.aplicadas).toBe(1)
     const fila = await cliente.operacionRemota.findUnique({ where: { id } })
     expect(fila?.estado).toBe('aplicada')
+  })
+
+  test('recupera un lease vencido heredado con claimToken nulo y genera uno nuevo', async () => {
+    const id = await encolarOperacionRemota(cliente, {
+      referenciaRemota: 'preapproval-legacy-null-token',
+      operacion: 'pausar',
+    })
+    const ahora = new Date('2026-12-17T00:00:00Z')
+    await cliente.operacionRemota.update({
+      where: { id },
+      data: {
+        estado: 'procesando',
+        claimedAt: new Date(ahora.getTime() - OUTBOX_CLAIM_LEASE_MINUTES * 60_000 - 1),
+        claimToken: null,
+      },
+    })
+
+    let tokenDuranteEjecucion: string | null = null
+    const resultado = await procesarOutboxRemoto({
+      now: ahora,
+      cliente,
+      ejecutor: async op => {
+        tokenDuranteEjecucion = (await cliente.operacionRemota.findUnique({
+          where: { id: op.id },
+          select: { claimToken: true },
+        }))?.claimToken ?? null
+        return { ok: true, estadoRemoto: 'paused' }
+      },
+    })
+
+    expect(resultado.aplicadas).toBe(1)
+    expect(tokenDuranteEjecucion).toMatch(/^[0-9a-f-]{36}$/i)
+    expect((await cliente.operacionRemota.findUnique({ where: { id } }))?.claimToken).toBeNull()
+  })
+
+  test('no llama al proveedor si pierde el claim antes de la llamada', async () => {
+    const id = await encolarOperacionRemota(cliente, {
+      referenciaRemota: 'preapproval-owner-check',
+      operacion: 'pausar',
+    })
+    const ejecutor = vi.fn(async () => ({ ok: true, estadoRemoto: 'paused' }))
+    const clienteConClaimPerdido: DbCliente = new Proxy(cliente, {
+      get(target, propiedad, receptor) {
+        if (propiedad !== 'operacionRemota') return Reflect.get(target, propiedad, receptor)
+        const delegado = Reflect.get(target, propiedad, receptor)
+        return new Proxy(delegado, {
+          get(targetDelegado, miembro, receptorDelegado) {
+            if (miembro !== 'findFirst') {
+              return Reflect.get(targetDelegado, miembro, receptorDelegado)
+            }
+            const buscarOriginal = targetDelegado.findFirst.bind(targetDelegado)
+            return async (args: Parameters<typeof buscarOriginal>[0]) => {
+              if (args?.where?.claimToken) {
+                await targetDelegado.update({
+                  where: { id },
+                  data: { claimToken: 'replacement-worker-token' },
+                })
+              }
+              return buscarOriginal(args)
+            }
+          },
+        })
+      },
+    })
+
+    const resultado = await procesarOutboxRemoto({ cliente: clienteConClaimPerdido, ejecutor })
+
+    expect(resultado.procesadas).toBe(0)
+    expect(ejecutor).not.toHaveBeenCalled()
+    expect((await cliente.operacionRemota.findUnique({ where: { id } }))?.claimToken)
+      .toBe('replacement-worker-token')
   })
 
   test('una fila reclamada recientemente no la roba otro worker', async () => {

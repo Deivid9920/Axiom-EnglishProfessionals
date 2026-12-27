@@ -12,6 +12,7 @@
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
+    "db:pg:generate-client": "bun run scripts/pg-deploy-client.ts",
     "db:reset": "prisma migrate reset",
     "db:studio": "prisma studio",
     "test:unit": "vitest run",

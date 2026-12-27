@@ -87,3 +87,11 @@ worklog.md
 
 # Estado local de sesiones (puede contener cookies)
 /session-files/
+
+# Archivos de backup y scripts temporales locales (protegidos por política)
+backup_output.txt
+check-backup-*.ts
+check-db-full.ts
+output.txt
+query.sql
+PHASES_GITHUB.md
