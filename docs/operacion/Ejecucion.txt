@@ -223,6 +223,41 @@ CONSEJOS DE EJECUCIÓN
   momento.
 
 
+RESPALDO Y RESTAURACION DE SQLITE
+---------------------------------
+Los comandos requieren Bun y rutas explícitas. El destino debe ser un
+archivo nuevo dentro de un directorio ya existente: los scripts fallan
+si el destino ya existe, para no sobrescribir una base persistente.
+Comprueba también que la ruta de origen sea la base SQLite correcta.
+
+Linux / macOS:
+
+   mkdir -p backups
+   bun run db:backup -- db/custom.db backups/custom-2026-12-27.db
+   bun run db:restore -- backups/custom-2026-12-27.db db/custom-restored.db
+
+Windows / PowerShell:
+
+   New-Item -ItemType Directory -Force backups
+   bun run db:backup -- db/custom.db backups\custom-2026-12-27.db
+   bun run db:restore -- backups\custom-2026-12-27.db db\custom-restored.db
+
+La restauración crea un archivo nuevo; no reemplaza la base activa.
+Verifica el archivo restaurado antes de planear el cambio de la ruta de
+la aplicación y haz ese cambio en una ventana de mantenimiento con la
+aplicación detenida. Conserva la base anterior hasta confirmar el
+arranque y los datos. No ejecutes estas pruebas sobre datos reales.
+
+En Docker Compose la base SQLite está en el volumen db-data (`/data`).
+Los documentos subidos se guardan por separado en storage-data
+(`/app/storage`) y no quedan incluidos en este respaldo. Respalda ese
+volumen por separado. La imagen de producción usa Next standalone sobre
+Node y no incluye Bun ni estos scripts; para operar sobre db-data,
+ejecútalos desde el checkout con Bun en una herramienta temporal que
+tenga montado ese volumen. Detén la aplicación antes de la restauración
+y del cambio controlado de la base activa.
+
+
 REFERENCIAS
 -----------
 - CONEXIONES.md: conexión a servicios externos paso a paso, con

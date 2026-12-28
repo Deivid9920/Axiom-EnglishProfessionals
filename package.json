@@ -13,6 +13,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:pg:generate-client": "bun run scripts/pg-deploy-client.ts",
+    "db:backup": "bun run scripts/db-backup.ts",
+    "db:restore": "bun run scripts/db-restore.ts",
     "db:reset": "prisma migrate reset",
     "db:studio": "prisma studio",
     "test:unit": "vitest run",
