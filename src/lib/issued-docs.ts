@@ -6,6 +6,7 @@
 import { createHash, randomInt } from 'node:crypto'
 import { db } from '@/lib/db'
 import { logger, audit } from '@/lib/observability'
+import { getSafeErrorCode } from '@/lib/observability-sanitizer'
 
 export const ISSUED_FOLIO_PREFIX = 'AX-DMR' // prefijo del reporte formal, heredado del folio determinista de R23
 
@@ -84,8 +85,9 @@ export async function issueReportDocument(opts: {
     const folio = buildFolio()
     const clash = await db.issuedDocument.findUnique({ where: { folio } })
     if (clash) continue
+    let doc: Awaited<ReturnType<typeof db.issuedDocument.create>>
     try {
-      const doc = await db.issuedDocument.create({
+      doc = await db.issuedDocument.create({
         data: {
           folio,
           dedupeKey,
@@ -98,21 +100,8 @@ export async function issueReportDocument(opts: {
           payloadHash,
         },
       })
-      await audit('documents.issued', {
-        userId: opts.issuedBy,
-        resourceType: 'issued_document',
-        resourceId: doc.id,
-        metadata: { folio, holderEmail: opts.holderEmail, windowDays: opts.windowDays },
-      })
-      logger.info('docs.issued', { folio, dedupe_key: dedupeKey })
-      return {
-        ok: true,
-        folio,
-        issuedAt: doc.issuedAt.toISOString(),
-        reused: false,
-        verifyPath: `/verificar/${folio}`,
-      }
-    } catch {
+    } catch (error) {
+      if (getSafeErrorCode(error) !== 'P2002') throw error
       // Carrera (p. ej. doble montaje en dev): otro create pudo ganar con el mismo
       // dedupeKey → devolvemos su folio (idempotente). Si no, colisión de folio → reintenta.
       const raced = await db.issuedDocument.findUnique({ where: { dedupeKey } })
@@ -129,6 +118,22 @@ export async function issueReportDocument(opts: {
           verifyPath: `/verificar/${raced.folio}`,
         }
       }
+      continue
+    }
+
+    await audit('documents.issued', {
+      userId: opts.issuedBy,
+      resourceType: 'issued_document',
+      resourceId: doc.id,
+      metadata: { folio, holderEmail: opts.holderEmail, windowDays: opts.windowDays },
+    })
+    logger.info('docs.issued', { folio, dedupe_key: dedupeKey })
+    return {
+      ok: true,
+      folio,
+      issuedAt: doc.issuedAt.toISOString(),
+      reused: false,
+      verifyPath: `/verificar/${folio}`,
     }
   }
   return { ok: false, error: 'No se pudo asignar un folio único. Reintenta.' }

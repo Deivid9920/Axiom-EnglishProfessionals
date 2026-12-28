@@ -899,7 +899,11 @@ function stageLabels(immersion: string | undefined) {
 
 // Tarjeta SRS volteable con auto-calificación (recuperación activa).
 // El reinicio de la cara oculta lo hace el padre vía key={item.id}.
-function SrsFlipCard({ item, onGrade }: { item: { id: string; front: string; back: string }; onGrade: (q: number) => void }) {
+function SrsFlipCard({ item, onGrade, disabled = false }: {
+  item: { id: string; front: string; back: string }
+  onGrade: (q: number) => void
+  disabled?: boolean
+}) {
   const [revealed, setRevealed] = useState(false)
   return (
     <div className="axiom-card p-8 text-center">
@@ -913,9 +917,9 @@ function SrsFlipCard({ item, onGrade }: { item: { id: string; front: string; bac
               <MS name="volume_up" className="!text-[14px]" /> Escuchar
             </button>
             <div className="srs-selfgrade">
-              <button className="srs-grade" onClick={() => onGrade(0)}>No lo sabía</button>
-              <button className="srs-grade" onClick={() => onGrade(0.7)}>Casi</button>
-              <button className="srs-grade" onClick={() => onGrade(1)}>¡Lo sabía!</button>
+              <button className="srs-grade" disabled={disabled} onClick={() => onGrade(0)}>No lo sabía</button>
+              <button className="srs-grade" disabled={disabled} onClick={() => onGrade(0.7)}>Casi</button>
+              <button className="srs-grade" disabled={disabled} onClick={() => onGrade(1)}>¡Lo sabía!</button>
             </div>
           </div>
         ) : (
@@ -1028,6 +1032,7 @@ function RepasoRunner({ onClose }: { onClose: () => void }) {
   const [results, setResults] = useState<{ ok: number; total: number }>({ ok: 0, total: 0 })
   const [done, setDone] = useState(false)
   const [remaining, setRemaining] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     fetch('/api/srs?limit=10').then(r => r.json()).then(d => {
@@ -1036,13 +1041,27 @@ function RepasoRunner({ onClose }: { onClose: () => void }) {
     }).catch(() => setItems([]))
   }, [])
 
-  const grade = (q: number) => {
-    if (!items) return
+  const grade = async (q: number) => {
+    if (!items || saving) return
     const current = items[idx]
-    setResults(r => ({ ok: r.ok + (q >= 0.6 ? 1 : 0), total: r.total + 1 }))
-    fetch('/api/srs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviews: [{ id: current.id, q }] }) }).catch(() => {})
-    if (idx + 1 >= items.length) setDone(true)
-    else setIdx(i => i + 1)
+    setSaving(true)
+    try {
+      const response = await fetch('/api/srs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviews: [{ id: current.id, q }] }),
+      })
+      const result = await response.json()
+      if (!response.ok || !result?.ok) throw new Error('Review save failed')
+
+      setResults(r => ({ ok: r.ok + (q >= 0.6 ? 1 : 0), total: r.total + 1 }))
+      if (idx + 1 >= items.length) setDone(true)
+      else setIdx(i => i + 1)
+    } catch {
+      toast.error('No se pudo guardar la respuesta; inténtalo de nuevo')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -1078,7 +1097,7 @@ function RepasoRunner({ onClose }: { onClose: () => void }) {
             <div className="axiom-progress flex-1"><div style={{ width: `${(idx / items.length) * 100}%` }} /></div>
             <span className="text-[10px] font-extrabold tracking-[0.14em] uppercase text-[var(--color-muted-navy)]">{idx + 1} / {items.length}</span>
           </div>
-          <SrsFlipCard key={items[idx].id} item={items[idx]} onGrade={grade} />
+          <SrsFlipCard key={items[idx].id} item={items[idx]} onGrade={grade} disabled={saving} />
         </div>
       )}
     </div>

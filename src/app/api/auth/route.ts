@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
     name: 'USER_LOGGED_IN',
     producer: 'auth',
     producerUserId: result.ctx.userId,
-    payload: { userId: result.ctx.userId, ip: req.headers.get('x-forwarded-for') },
+    payload: { userId: result.ctx.userId },
   })
 
   return NextResponse.json({

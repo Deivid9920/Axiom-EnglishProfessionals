@@ -1,5 +1,7 @@
 // AXIOM — Structured JSON Logger + OTel Tracer interface
 
+import { getSafeErrorCode, sanitizeLogData, sanitizeLogString } from '@/lib/observability-sanitizer'
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 export interface LogContext {
@@ -29,15 +31,17 @@ class Logger {
     const entry: LogEntry = {
       timestamp: new Date().toISOString(),
       level,
-      message,
+      message: sanitizeLogString(message),
       service: this.service,
       env: this.env,
-      ...ctx,
+      ...sanitizeLogData(ctx),
     }
     if (error) {
-      entry.error_name = error.name
-      entry.error_message = error.message
-      entry.error_stack = error.stack
+      entry.error_name = sanitizeLogString(error.name)
+      entry.error_message = sanitizeLogString(error.message)
+      if (error.stack) entry.error_stack = sanitizeLogString(error.stack)
+      const errorCode = getSafeErrorCode(error)
+      if (errorCode) entry.error_code = errorCode
     }
     // JSON to stdout (production-grade; consumable by any log aggregator)
     const line = JSON.stringify(entry)
