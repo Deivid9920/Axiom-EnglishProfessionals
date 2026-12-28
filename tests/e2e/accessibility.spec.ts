@@ -1,0 +1,114 @@
+import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import argon2 from 'argon2'
+import { prismaE2E } from './e2e-database'
+
+const DEMO_PASSWORD = 'axiom12345'
+
+async function login(page: Page, email: string, ip: string) {
+  await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': ip })
+  await page.addInitScript(() => {
+    window.localStorage.setItem('axiom-onboarding-done', 'true')
+  })
+  await page.goto('/', { timeout: 60000 })
+  await page.getByLabel('Correo').fill(email)
+  await page.locator('#password').fill(DEMO_PASSWORD)
+  await page.getByRole('button', { name: 'Ingresar' }).click()
+  await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
+}
+
+async function expectNoSeriousAxeViolations(page: Page) {
+  await page.evaluate(async () => {
+    const finiteAnimations = document.getAnimations().filter(animation => {
+      return animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity
+    })
+    await Promise.all(finiteAnimations.map(animation => animation.finished.catch(() => undefined)))
+  })
+
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  const failures = violations
+    .filter(violation => violation.impact === 'critical' || violation.impact === 'serious')
+    .map(violation => [
+      `${violation.impact}: ${violation.id} — ${violation.help}`,
+      ...violation.nodes.map(node => `  ${node.target.join(', ')}\n${node.failureSummary || ''}`),
+    ].join('\n'))
+
+  expect(failures, 'axe serious/critical accessibility violations').toEqual([])
+}
+
+async function createCoordinatorAccount() {
+  const role = await prismaE2E.role.findUnique({ where: { name: 'COORDINADOR' } })
+  if (!role) throw new Error('Falta el rol COORDINADOR en la base E2E')
+
+  const email = `axe-coordinator-${Date.now()}@example.test`
+  const passwordHash = await argon2.hash(DEMO_PASSWORD)
+  const user = await prismaE2E.user.create({
+    data: {
+      email,
+      name: 'Coordinación Axe',
+      passwordHash,
+      profile: {
+        create: {
+          cefrInitial: 'A1',
+          cefrCurrent: 'A1',
+          onboardingCompleted: true,
+          onboardedAt: new Date(),
+        },
+      },
+    },
+  })
+  await prismaE2E.userRole.create({ data: { userId: user.id, roleId: role.id } })
+  return email
+}
+
+test('axe: inicio de sesión público', async ({ page }) => {
+  await page.goto('/', { timeout: 60000 })
+  await expect(page.getByRole('heading', { name: '¡Hola de nuevo!' })).toBeVisible()
+  await expectNoSeriousAxeViolations(page)
+})
+
+test('axe: pantalla principal de alumno', async ({ page }) => {
+  await login(page, 'alumno1@axiom.mx', '198.51.100.61')
+  await expectNoSeriousAxeViolations(page)
+})
+
+test('axe: grupos en modo de solo lectura para maestro', async ({ page }) => {
+  await login(page, 'maestro1@axiom.mx', '198.51.100.62')
+  await page.getByRole('button', { name: /Grupos/ }).first().click()
+  await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
+  await expectNoSeriousAxeViolations(page)
+})
+
+test('axe: pantalla principal de coordinación', async ({ page }) => {
+  const email = await createCoordinatorAccount()
+  await login(page, email, '198.51.100.63')
+  await page.getByRole('button', { name: /Grupos/ }).first().click()
+  await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
+  await expectNoSeriousAxeViolations(page)
+})
+
+test('axe: panel de administración y teclado en diálogo de términos', async ({ page }) => {
+  await login(page, 'admin@axiom.mx', '198.51.100.64')
+  await page.getByRole('button', { name: /Panel/ }).first().click()
+  await expect(page.getByRole('heading', { name: 'Panel de administración' })).toBeVisible()
+  await expectNoSeriousAxeViolations(page)
+
+  const trigger = page.getByRole('button', { name: 'Términos y condiciones' })
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+
+  const dialog = page.getByRole('dialog', { name: 'Términos y condiciones' })
+  const closeButton = dialog.getByRole('button', { name: 'Cerrar', exact: true })
+  const confirmButton = dialog.getByRole('button', { name: 'Entendido, cerrar' })
+  await expect(dialog).toBeVisible()
+  await expect(closeButton).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(confirmButton).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(closeButton).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(confirmButton).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})

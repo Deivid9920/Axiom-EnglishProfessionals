@@ -63,7 +63,7 @@ interface BulkResult {
 }
 
 const CEFR_COLORS: Record<string, string> = {
-  A1: '#B8434E', A2: '#D07A3A', B1: '#E9A23B', B2: '#7FA653', C1: '#14A085', C2: '#2E7D6E',
+  A1: '#8C2F3A', A2: '#87491D', B1: '#8A5A00', B2: '#4B642E', C1: '#0A6B60', C2: '#24675D',
 }
 
 function timeAgo(iso: string | null): string {
@@ -275,7 +275,7 @@ function GroupCard({ group, institutions, onChanged }: {
       <div className="flex items-start justify-between gap-3 mb-4">
         <div className="min-w-0">
           <h3 className="font-bold text-[#2D2A26] text-base tracking-tight flex items-center gap-2 flex-wrap">
-            <MS name="groups" className="!text-[18px] text-[#E9A23B]" /> {group.name}
+            <MS name="groups" className="!text-[18px] text-[#8A5A00]" /> {group.name}
             {group.institution && (
               <span className="r25-inst-badge">
                 <MS name="account_balance" className="!text-[12px]" /> {group.institution.name}
@@ -325,7 +325,7 @@ function GroupCard({ group, institutions, onChanged }: {
 
       {group.members.length === 0 ? (
         <div className="text-center py-6 text-xs text-[var(--color-muted-navy)]">
-          <MS name="person_add" className="!text-[28px] text-slate-300 block mx-auto mb-1.5" />
+          <MS name="person_add" className="!text-[28px] text-slate-500 block mx-auto mb-1.5" />
           Sin miembros todavía. {group.canManage ? 'Agrega alumnos por su correo o importa una lista.' : ''}
         </div>
       ) : (
@@ -334,13 +334,13 @@ function GroupCard({ group, institutions, onChanged }: {
             const cefrColor = m.cefrCurrent ? (CEFR_COLORS[m.cefrCurrent] || '#6B6661') : null
             return (
               <div key={m.userId} className="r25-member-row">
-                <div className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 font-bold text-[11px] text-white" style={{ background: m.roleInGroup === 'maestro' ? '#7FCBC2' : '#2D2A26' }}>
+                <div className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 font-bold text-[11px] text-white" style={{ background: m.roleInGroup === 'maestro' ? '#0A6B60' : '#2D2A26' }}>
                   {(m.name || m.email).slice(0, 1).toUpperCase()}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-[#2D2A26] truncate">
                     {m.name || m.email}
-                    {m.roleInGroup === 'maestro' && <span className="ml-1.5 text-[10px] font-bold text-[#0F7D68]">MAESTRO</span>}
+                    {m.roleInGroup === 'maestro' && <span className="ml-1.5 text-[10px] font-bold text-[#0A6B60]">MAESTRO</span>}
                   </div>
                   <div className="text-[10px] text-[var(--color-muted-navy)] truncate">
                     {m.email}{m.controlNumber ? ` · ${m.controlNumber}` : ''}
@@ -463,7 +463,7 @@ function InstitutionsSection({ institutions, canVerifyAny, onChanged }: {
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
           <h3 className="font-bold text-[#2D2A26] text-sm flex items-center gap-2">
-            <MS name="account_balance" className="!text-[18px] text-[#14A085]" /> Instituciones
+            <MS name="account_balance" className="!text-[18px] text-[#0A6B60]" /> Instituciones
           </h3>
           <p className="text-[11px] text-[var(--color-muted-navy)] mt-0.5">
             Registra tu escuela o empresa con un código de verificación; un administrador valida el alta. Los alumnos pueden vincularse al registrarse con el código.
@@ -597,13 +597,13 @@ export default function CoordinatorView({ roles }: { roles: string[] }) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="axiom-card p-4"><div className="text-[10px] uppercase font-semibold tracking-wide text-[var(--color-muted-navy)]">Grupos</div><div className="text-2xl font-bold text-[#2D2A26]">{groups?.length ?? '…'}</div></div>
         <div className="axiom-card p-4"><div className="text-[10px] uppercase font-semibold tracking-wide text-[var(--color-muted-navy)]">Miembros</div><div className="text-2xl font-bold text-[#2D2A26]">{groups ? totalMembers : '…'}</div></div>
-        <div className="axiom-card p-4"><div className="text-[10px] uppercase font-semibold tracking-wide text-[var(--color-muted-navy)]">Alumnos</div><div className="text-2xl font-bold text-[#14A085]">{groups ? totalStudents : '…'}</div></div>
-        <div className="axiom-card p-4"><div className="text-[10px] uppercase font-semibold tracking-wide text-[var(--color-muted-navy)]">Maestros</div><div className="text-2xl font-bold text-[#7FCBC2]">{groups ? totalMaestros : '…'}</div></div>
+        <div className="axiom-card p-4"><div className="text-[10px] uppercase font-semibold tracking-wide text-[var(--color-muted-navy)]">Alumnos</div><div className="text-2xl font-bold text-[#0A6B60]">{groups ? totalStudents : '…'}</div></div>
+        <div className="axiom-card p-4"><div className="text-[10px] uppercase font-semibold tracking-wide text-[var(--color-muted-navy)]">Maestros</div><div className="text-2xl font-bold text-[#0A6B60]">{groups ? totalMaestros : '…'}</div></div>
       </div>
 
       {isMaestro && !canManage && (
         <div className="axiom-card p-3 flex items-center gap-2 text-xs text-[var(--color-muted-navy)]">
-          <MS name="visibility" className="!text-[16px] text-[#7FCBC2]" />
+          <MS name="visibility" className="!text-[16px] text-[#0A6B60]" />
           Participas como maestro: tu acceso a estos grupos es de sólo lectura.
         </div>
       )}
@@ -626,7 +626,7 @@ export default function CoordinatorView({ roles }: { roles: string[] }) {
       {canManage && (
         creating ? (
           <div className="axiom-card p-5 space-y-2.5">
-            <div className="font-bold text-[#2D2A26] text-sm flex items-center gap-2"><MS name="group_add" className="!text-[18px] text-[#14A085]" /> Nuevo grupo</div>
+            <div className="font-bold text-[#2D2A26] text-sm flex items-center gap-2"><MS name="group_add" className="!text-[18px] text-[#0A6B60]" /> Nuevo grupo</div>
             <input className="r20-input" placeholder="Nombre del grupo (p. ej. B1 · Ventas LATAM)" value={newName} onChange={e => setNewName(e.target.value)} autoFocus maxLength={80} />
             {verifiedInstitutions.length > 0 && (
               <div>
@@ -656,7 +656,7 @@ export default function CoordinatorView({ roles }: { roles: string[] }) {
         <div className="text-center py-10"><Loader2 className="w-6 h-6 animate-spin mx-auto text-[#14A085]" /></div>
       ) : groups.length === 0 ? (
         <div className="axiom-card p-10 text-center">
-          <MS name="school" className="!text-[40px] text-slate-300 mx-auto mb-2" />
+          <MS name="school" className="!text-[40px] text-slate-500 mx-auto mb-2" />
           <div className="text-sm font-semibold text-[#2D2A26]">
             {canManage ? 'Aún no coordinas ningún grupo' : 'No participas en ningún grupo todavía'}
           </div>

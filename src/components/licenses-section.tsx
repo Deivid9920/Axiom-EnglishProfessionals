@@ -89,7 +89,7 @@ export default function LicensesSection({ hasInstitution, onNeedsReload }: Props
     return (
       <div className="axiom-card p-5">
         <h3 className="font-bold text-[#2D2A26] text-sm flex items-center gap-2">
-          <MS name="confirmation_number" className="!text-[18px] text-[#14A085]" /> Licencias y plazas
+          <MS name="confirmation_number" className="!text-[18px] text-[#0A6B60]" /> Licencias y plazas
         </h3>
         <p className="text-[11px] text-[var(--color-muted-navy)] mt-2">
           Tu cuenta no está vinculada a una institución verificada. Las licencias
@@ -131,7 +131,7 @@ export default function LicensesSection({ hasInstitution, onNeedsReload }: Props
     <div className="axiom-card p-5 space-y-5">
       <div>
         <h3 className="font-bold text-[#2D2A26] text-sm flex items-center gap-2">
-          <MS name="confirmation_number" className="!text-[18px] text-[#14A085]" /> Licencias y plazas
+          <MS name="confirmation_number" className="!text-[18px] text-[#0A6B60]" /> Licencias y plazas
         </h3>
         <p className="text-[11px] text-[var(--color-muted-navy)] mt-0.5">
           Una licencia es una plaza de acceso institucional. Cambiar de grupo no
