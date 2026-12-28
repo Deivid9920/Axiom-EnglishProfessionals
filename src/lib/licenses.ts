@@ -223,21 +223,22 @@ export async function approveEnrollmentRequest(opts: {
     return { ok: false, error: 'La solicitud ya fue resuelta' }
   }
 
-  try {
-    let congelacion:
-      | {
-          ok: true
-          suspensionRemota: ResultadoRemoto | null
-          operacionRemotaId: string | null
-          suspensionRemotaEstado: string | null
-        }
-      | { ok: false; error: string } = {
-        ok: true,
-        suspensionRemota: null,
-        operacionRemotaId: null,
-        suspensionRemotaEstado: null,
+  let congelacion:
+    | {
+        ok: true
+        suspensionRemota: ResultadoRemoto | null
+        operacionRemotaId: string | null
+        suspensionRemotaEstado: string | null
       }
-    const licenseId = await c.$transaction(async cliente => {
+    | { ok: false; error: string } = {
+      ok: true,
+      suspensionRemota: null,
+      operacionRemotaId: null,
+      suspensionRemotaEstado: null,
+    }
+  let licenseId: string
+  try {
+    licenseId = await c.$transaction(async cliente => {
       // Bloqueo del cupo: se cuenta otra vez dentro de la transacción y, en
       // motores que lo admiten, se toma la institucion con bloqueo de fila
       // antes de contar. SQLite serializa escritores por si solo, pero varias
@@ -334,41 +335,10 @@ export async function approveEnrollmentRequest(opts: {
 
       return license.id
     })
-    // La auditoria de la aprobacion cubre tambien el resultado de la congelacion,
-    // ejecutada en la misma transaccion: se emite despues del commit para no
-    // afirmar operaciones que no llegaron a confirmarse.
-    await audit(
-      'enrollment.approved',
-      {
-        userId: opts.actorId,
-        resourceType: 'student_license',
-        resourceId: licenseId,
-        metadata: {
-          requestId: request.id,
-          studentId: request.studentId,
-          proFrozen: congelacion.ok,
-          frozenReason: 'error' in congelacion ? String(congelacion.error) : null,
-        },
-      },
-      opts.cliente ?? db,
-    )
-    logger.info('enrollment.approved', {
-      request_id: request.id, license_id: licenseId, student_id: request.studentId,
-    })
-    return {
-      ok: true,
-      licenseId,
-      suspensionRemota: null,
-      operacionRemotaId: congelacion.ok ? congelacion.operacionRemotaId : null,
-      suspensionRemotaEstado: congelacion.ok ? congelacion.suspensionRemotaEstado : null,
-    }
   } catch (e) {
-    const reason = (e as Error).message
-    // Clasificacion del fallo. Solo un rechazo de dominio resuelve la solicitud.
-    // Un error de infraestructura (SQLITE_BUSY, timeout, reinicio del motor) debe
-    // dejarla pendiente para poder reintentarse sin perder una matricula
-    // legitima, y un error inesperado no puede diagnosticarse como decision de
-    // negocio: se registra con su propia senal.
+    const error = e instanceof Error ? e : new Error('Non-Error exception during enrollment approval')
+    const reason = error.message
+    // Solo los rechazos conocidos de dominio cambian el estado de la solicitud.
     if (isDomainRejection(reason)) {
       if (reason === 'ALREADY_RESOLVED') {
         // Otra aprobacion concurrente gano la solicitud. Sobrescribir su
@@ -399,7 +369,7 @@ export async function approveEnrollmentRequest(opts: {
     } else {
       logger.error('enrollment.approval_unexpected_error', {
         request_id: request.id, reason, actor_id: opts.actorId,
-      })
+      }, error)
     }
     logger.warn('enrollment.approval_failed', {
       request_id: request.id, reason, actor_id: opts.actorId,
@@ -407,7 +377,61 @@ export async function approveEnrollmentRequest(opts: {
     if (reason === 'NO_SEATS') return { ok: false, error: 'No hay plazas disponibles' }
     if (reason === 'ALREADY_LICENSED') return { ok: false, error: 'El alumno ya tiene una licencia asignada' }
     if (reason === 'GROUP_FOREIGN') return { ok: false, error: 'El grupo no pertenece a esta institución' }
-    return { ok: false, error: 'No se pudo completar la aprobación' }
+    if (reason === 'INSTITUTION_NOT_FOUND') {
+      return { ok: false, error: 'No se pudo completar la aprobación' }
+    }
+    if (reason === 'ALREADY_RESOLVED') {
+      return { ok: false, error: 'No se pudo completar la aprobación' }
+    }
+    throw e
+  }
+
+  // La transacción ya se confirmó: un fallo posterior no debe presentarla como fallida.
+  try {
+    await audit(
+      'enrollment.approved',
+      {
+        userId: opts.actorId,
+        resourceType: 'student_license',
+        resourceId: licenseId,
+        metadata: {
+          requestId: request.id,
+          studentId: request.studentId,
+          proFrozen: congelacion.ok,
+          frozenReason: 'error' in congelacion ? String(congelacion.error) : null,
+        },
+      },
+      opts.cliente ?? db,
+      { strict: true },
+    )
+  } catch (e) {
+    const error = e instanceof Error ? e : new Error('Non-Error exception writing approval audit')
+    logger.error('enrollment.approval_audit_failed_after_commit', {
+      request_id: request.id,
+      license_id: licenseId,
+      actor_id: opts.actorId,
+      reason: error.message,
+    }, error)
+  }
+  try {
+    logger.info('enrollment.approved', {
+      request_id: request.id, license_id: licenseId, student_id: request.studentId,
+    })
+  } catch (e) {
+    const error = e instanceof Error ? e : new Error('Non-Error exception logging enrollment approval')
+    logger.error('enrollment.approval_log_failed_after_commit', {
+      request_id: request.id,
+      license_id: licenseId,
+      actor_id: opts.actorId,
+      reason: error.message,
+    }, error)
+  }
+  return {
+    ok: true,
+    licenseId,
+    suspensionRemota: null,
+    operacionRemotaId: congelacion.ok ? congelacion.operacionRemotaId : null,
+    suspensionRemotaEstado: congelacion.ok ? congelacion.suspensionRemotaEstado : null,
   }
 }
 
