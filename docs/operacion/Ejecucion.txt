@@ -257,6 +257,86 @@ ejecútalos desde el checkout con Bun en una herramienta temporal que
 tenga montado ese volumen. Detén la aplicación antes de la restauración
 y del cambio controlado de la base activa.
 
+PRUEBA REPRODUCIBLE EN CONTENEDOR BUN (WINDOWS / POWERSHELL)
+-------------------------------------------------------------
+Esta secuencia se probó con Docker Engine 29.7.2 y oven/bun:1.3.14.
+Usa solo el volumen nuevo axiom-calidad-cierre-disposable-db, una
+carpeta host temporal para el respaldo y una carpeta temporal con los
+scripts necesarios. No monta ni usa db-data o storage-data, y no monta
+.env. Los datos son ficticios. Ejecuta desde la raíz del checkout:
+
+   $ErrorActionPreference = 'Stop'
+   $volumeName = 'axiom-calidad-cierre-disposable-db'
+   $backupPath = Join-Path $env:TEMP 'axiom-calidad-cierre-disposable-backups'
+   $toolPath = Join-Path $env:TEMP 'axiom-calidad-cierre-bun-tool'
+   $repoPath = (Get-Location).Path
+   $matchingVolumes = docker volume ls --filter "name=^$volumeName$" --format '{{.Name}}'
+   if ($matchingVolumes) { throw "Refusing to reuse existing volume: $volumeName" }
+   if (Test-Path -LiteralPath $backupPath) { throw "Refusing to reuse existing backup path: $backupPath" }
+   if (Test-Path -LiteralPath $toolPath) { throw "Refusing to reuse existing tool path: $toolPath" }
+   New-Item -ItemType Directory -Path $backupPath | Out-Null
+   New-Item -ItemType Directory -Path $toolPath | Out-Null
+   New-Item -ItemType Directory -Path (Join-Path $toolPath 'scripts') | Out-Null
+   Copy-Item (Join-Path $repoPath 'package.json') (Join-Path $toolPath 'package.json')
+   Copy-Item (Join-Path $repoPath 'scripts\db-backup.ts') (Join-Path $toolPath 'scripts\db-backup.ts')
+   Copy-Item (Join-Path $repoPath 'scripts\db-restore.ts') (Join-Path $toolPath 'scripts\db-restore.ts')
+   Copy-Item (Join-Path $repoPath 'scripts\sqlite-backup-utils.ts') (Join-Path $toolPath 'scripts\sqlite-backup-utils.ts')
+   Copy-Item (Join-Path $repoPath 'scripts\bun-sqlite.d.ts') (Join-Path $toolPath 'scripts\bun-sqlite.d.ts')
+   $created = docker volume create $volumeName
+   if ($LASTEXITCODE -ne 0) { throw 'Could not create disposable database volume' }
+
+Crear la base desechable y el único registro ficticio:
+
+   $seedCode = @'
+import { Database } from 'bun:sqlite'
+const db = new Database('/data/custom.db')
+db.exec('CREATE TABLE fixture (id INTEGER PRIMARY KEY, label TEXT NOT NULL)')
+db.query('INSERT INTO fixture (id, label) VALUES (?, ?)').run(1, 'fictional-disposable-record')
+db.close()
+'@
+   docker run --rm --mount "source=$volumeName,target=/data" oven/bun:1.3.14 bun --no-env-file -e $seedCode
+if ($LASTEXITCODE -ne 0) { throw 'Could not create disposable fixture database' }
+
+Crear el respaldo en la carpeta host independiente, y restaurarlo a un
+archivo nuevo dentro del volumen desechable:
+
+   $backupName = 'fictional-backup.sqlite'
+   docker run --rm --mount "source=$volumeName,target=/data" --mount "type=bind,source=$backupPath,target=/backups" --mount "type=bind,source=$toolPath,target=/workspace,readonly" --workdir /workspace oven/bun:1.3.14 bun --no-env-file run db:backup -- /data/custom.db "/backups/$backupName"
+   if ($LASTEXITCODE -ne 0) { throw 'Disposable backup command failed' }
+   docker run --rm --mount "source=$volumeName,target=/data" --mount "type=bind,source=$backupPath,target=/backups,readonly" --mount "type=bind,source=$toolPath,target=/workspace,readonly" --workdir /workspace oven/bun:1.3.14 bun --no-env-file run db:restore -- "/backups/$backupName" /data/restored.sqlite
+   if ($LASTEXITCODE -ne 0) { throw 'Disposable restore command failed' }
+
+Comprobar integridad, esquema y filas del respaldo y de la restauración;
+el siguiente comando también verifica que el archivo quedó en el host:
+
+   $verifyCode = @'
+import { Database } from 'bun:sqlite'
+const backup = new Database('/backups/fictional-backup.sqlite', { readonly: true, create: false })
+const restored = new Database('/data/restored.sqlite', { readonly: true, create: false })
+const inspect = db => ({ integrity: db.query('PRAGMA integrity_check').get(), schema: db.query('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all().filter(item => !item.name.startsWith('sqlite_')), rows: db.query('SELECT id, label FROM fixture ORDER BY id').all() })
+const result = { backup: inspect(backup), restored: inspect(restored) }
+backup.close()
+restored.close()
+if (result.backup.integrity.integrity_check !== 'ok' || result.restored.integrity.integrity_check !== 'ok' || JSON.stringify(result.backup.schema) !== JSON.stringify(result.restored.schema) || JSON.stringify(result.backup.rows) !== JSON.stringify(result.restored.rows) || result.restored.rows[0]?.label !== 'fictional-disposable-record') throw new Error('Backup/restore verification failed')
+console.log(JSON.stringify(result))
+'@
+   docker run --rm --mount "source=$volumeName,target=/data,readonly" --mount "type=bind,source=$backupPath,target=/backups,readonly" oven/bun:1.3.14 bun --no-env-file -e $verifyCode
+if ($LASTEXITCODE -ne 0) { throw 'Disposable backup/restore verification failed' }
+   Get-Item -LiteralPath (Join-Path $backupPath $backupName)
+
+Resultado probado: ambos archivos reportaron `integrity_check: ok`,
+igual esquema y el registro `fictional-disposable-record`; el respaldo
+host fue de 8192 bytes. Al terminar, borrar únicamente los recursos
+creados para esta prueba:
+
+   docker volume rm $volumeName
+   if ($LASTEXITCODE -ne 0) { throw 'Could not remove disposable database volume' }
+   Remove-Item -LiteralPath $backupPath -Recurse -Force
+   Remove-Item -LiteralPath $toolPath -Recurse -Force
+
+Los documentos subidos siguen en storage-data y deben respaldarse por
+separado; esta prueba y el script cubren únicamente SQLite.
+
 
 REFERENCIAS
 -----------
