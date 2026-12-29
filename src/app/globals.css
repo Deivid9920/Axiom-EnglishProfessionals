@@ -1440,7 +1440,14 @@
 @media (min-width: 768px) { .mobile-nav { display: none; } }
 @media (max-width: 767px) {
   .sidebar-axiom { display: none; }
-  .axiom-topbar { position: sticky; top: 0; z-index: 50; }
+  .app-main { margin-left: 0 !important; padding-bottom: 4.5rem; }
+  .axiom-topbar { position: sticky; top: 0; z-index: 50; padding: 0.6rem 0.75rem; gap: 0.5rem; }
+  .axiom-topbar .axiom-iconbtn[aria-label="Atrás"],
+  .axiom-topbar .axiom-iconbtn[aria-label="Adelante"] { display: none; }
+  .axiom-section { display: none; }
+  .mobile-nav button { flex: 1; min-width: 0; padding: 6px 4px; }
+  .mobile-nav .material-symbols-outlined,
+  .r25-add-btn .material-symbols-outlined { display: none !important; }
 }
 
 /* --- Overlay de colocación --- */

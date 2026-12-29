@@ -176,7 +176,7 @@ export default function LicensesSection({ hasInstitution, onNeedsReload }: Props
                   <button
                     onClick={() => resolve(r.id, 'approve')}
                     disabled={busyId === r.id || (seats?.available ?? 0) <= 0}
-                    className="r25-add-btn !py-1 !px-2.5 !text-[11px]"
+                    className="r25-add-btn !w-auto !py-1 !px-2.5 !text-[11px]"
                     title={(seats?.available ?? 0) <= 0 ? 'Sin plazas disponibles' : 'Asignar licencia'}
                   >
                     {busyId === r.id ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Aprobar'}

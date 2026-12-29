@@ -470,7 +470,7 @@ function InstitutionsSection({ institutions, canVerifyAny, onChanged }: {
           </p>
         </div>
         {canVerifyAny && !creating && (
-          <button onClick={() => { setCreating(true); setCreatedCode(null) }} className="r25-add-btn flex-shrink-0 !py-1.5 !px-3 !text-xs">
+          <button onClick={() => { setCreating(true); setCreatedCode(null) }} className="r25-add-btn flex-shrink-0 !w-auto !py-1.5 !px-3 !text-xs">
             <MS name="add_business" className="!text-[15px]" /> Registrar
           </button>
         )}

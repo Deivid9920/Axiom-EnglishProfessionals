@@ -633,7 +633,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
             </div>
           )}
           <span className="axiom-section">{SECTION[tab]}</span>
-          <div className="ml-auto flex items-center gap-5 no-print">
+          <div className="ml-auto hidden sm:flex items-center gap-5 no-print">
             <span className="axiom-chip" title="Días de racha"><MS name="local_fire_department" className="!text-[18px]" style={{ color: '#8A5A00' } as any} />{chips.streak}</span>
             <span className="axiom-chip" title="Sesiones esta semana"><MS name="target" className="!text-[18px]" style={{ color: '#0A6B60' } as any} />{chips.week}</span>
             <span className="axiom-chip" title="Lecciones completadas"><MS name="eco" className="!text-[18px]" style={{ color: '#4E6B4D' } as any} />{chips.lessons}</span>
@@ -686,7 +686,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       )}
       {/* R15: barra de navegación inferior en móvil */}
       <nav className="mobile-nav no-print" aria-label="Navegación móvil">
-        {[{ key: 'dashboard' as TabKey, label: 'Inicio', icon: 'home' }, { key: 'metrics' as TabKey, label: 'Avance', icon: 'insights' }, ...(isCoordinator ? [{ key: 'coordinacion' as TabKey, label: 'Grupos', icon: 'school' }] : []), { key: 'perfil' as TabKey, label: 'Perfil', icon: 'person' }, { key: 'plans' as TabKey, label: 'Planes', icon: 'credit_card' }].map(item => (
+        {[{ key: 'dashboard' as TabKey, label: 'Inicio', icon: 'home' }, { key: 'metrics' as TabKey, label: 'Avance', icon: 'insights' }, ...(isCoordinator ? [{ key: 'coordinacion' as TabKey, label: 'Grupos', icon: 'school' }] : []), ...(isAdmin ? [{ key: 'admin' as TabKey, label: 'Panel', icon: 'admin_panel_settings' }] : []), { key: 'perfil' as TabKey, label: 'Perfil', icon: 'person' }, { key: 'plans' as TabKey, label: 'Planes', icon: 'credit_card' }].map(item => (
           <button key={item.key} onClick={() => navigate(item.key)} className={tab === item.key ? 'active' : ''} aria-current={tab === item.key ? 'page' : undefined}>
             <MS name={item.icon} className="!text-[20px]" />
             {item.label}
@@ -3649,7 +3649,7 @@ function buildReportConclusion(report: AdminReport): string {
 
 function UserCard({ u, onOpen }: { u: AdminUserRow; onOpen: (id: string) => void }) {
   return (
-    <div className="bg-white rounded-2xl border border-[var(--color-border-soft)] p-4 flex flex-col gap-3">
+    <div className="min-w-0 bg-white rounded-2xl border border-[var(--color-border-soft)] p-4 flex flex-col gap-3">
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-[10px] flex-shrink-0 flex items-center justify-center text-sm font-bold" style={{ background: 'linear-gradient(135deg, #14A085, #0C7E71)', color: '#FFF' }}>
           {(u.name || u.email)[0].toUpperCase()}
@@ -3673,7 +3673,7 @@ function UserCard({ u, onOpen }: { u: AdminUserRow; onOpen: (id: string) => void
           <div className="text-[10px] text-[var(--color-muted-navy)]">palabras</div>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[10px] text-[var(--color-muted-navy)]">Último acceso: {fmtDate(u.lastLoginAt)}</span>
         <button onClick={() => onOpen(u.id)} className="text-xs font-bold text-white px-3 py-1.5 rounded-lg flex items-center gap-1 flex-shrink-0" style={{ background: '#0C7E71' }}>
           <MS name="query_stats" className="!text-[14px]" /> Ver estadísticas
@@ -4765,7 +4765,7 @@ function BillingMetricsSection() {
           </h3>
           <p className="text-xs text-[var(--color-muted-navy)] mb-3">Resumen del ciclo automático: suscripciones vigentes, cobros de los últimos 30 días y reintentos de pago pendiente (dunning).</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button onClick={runCycleNow} disabled={running} className="r32-cycle-btn">
             {running ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />} {running ? 'Ejecutando…' : 'Ejecutar ciclo ahora'}
           </button>
