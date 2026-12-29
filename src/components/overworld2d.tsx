@@ -1474,7 +1474,7 @@ export function Overworld2D({
           <button
             type="button"
             onClick={() => onSelectModule?.(nextModule.code)}
-            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#2D2A26] bg-[#E9B83E] hover:bg-[#E76F51] hover:text-white px-3.5 py-1.5 text-[11px] font-black text-[#2D2A26] shadow-[0_3px_0_#2D2A26] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#2D2A26] bg-[#E9B83E] hover:bg-[#E76F51] hover:text-white px-3.5 py-1.5 text-[11px] font-black text-[#2D2A26] shadow-[0_3px_0_#2D2A26] transition-colors cursor-pointer dark:bg-[#735315] dark:hover:bg-[#6B3025]"
           >
             <MS name="sailing" className="!text-[15px]" />
             <span>Zarpar a Isla {ROMAN[nextModule.index - 1]} ({nextModule.level})</span>
@@ -1483,7 +1483,7 @@ export function Overworld2D({
           <button
             type="button"
             onClick={() => setPreviewModule(nextModule)}
-            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#4A4A4A] bg-[#E8E8E8]/95 hover:bg-[#DCDCDC] px-3 py-1.5 text-[11px] font-extrabold text-[#2D2A26] shadow-[0_3px_0_#4A4A4A] transition-transform active:translate-y-[1px] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#4A4A4A] bg-[#E8E8E8]/95 hover:bg-[#DCDCDC] px-3 py-1.5 text-[11px] font-extrabold text-[#2D2A26] shadow-[0_3px_0_#4A4A4A] transition-transform active:translate-y-[1px] cursor-pointer dark:bg-[#3D3833] dark:hover:bg-[#4A4A4A]"
             title="Ver en gris qué viene en el siguiente nivel de inglés"
           >
             <MS name="visibility" className="!text-[15px] text-[#555]" />
@@ -1543,7 +1543,7 @@ export function Overworld2D({
         <button
           type="button"
           onClick={() => cameraApiRef.current?.zoomBy(0.18)}
-          className="w-8 h-8 rounded-lg border-2 border-[#2D2A26] bg-[#FAF3E7]/95 hover:bg-[#E9B83E] text-[#2D2A26] font-black text-base shadow-[0_2px_0_#2D2A26] flex items-center justify-center cursor-pointer"
+          className="w-8 h-8 rounded-lg border-2 border-[#2D2A26] bg-[#FAF3E7]/95 hover:bg-[#E9B83E] text-[#2D2A26] font-black text-base shadow-[0_2px_0_#2D2A26] flex items-center justify-center cursor-pointer dark:bg-[#3D3833] dark:hover:bg-[#735315]"
           aria-label="Acercar mapa"
           title="Acercar"
         >
@@ -1552,7 +1552,7 @@ export function Overworld2D({
         <button
           type="button"
           onClick={() => cameraApiRef.current?.zoomBy(-0.18)}
-          className="w-8 h-8 rounded-lg border-2 border-[#2D2A26] bg-[#FAF3E7]/95 hover:bg-[#E9B83E] text-[#2D2A26] font-black text-base shadow-[0_2px_0_#2D2A26] flex items-center justify-center cursor-pointer"
+          className="w-8 h-8 rounded-lg border-2 border-[#2D2A26] bg-[#FAF3E7]/95 hover:bg-[#E9B83E] text-[#2D2A26] font-black text-base shadow-[0_2px_0_#2D2A26] flex items-center justify-center cursor-pointer dark:bg-[#3D3833] dark:hover:bg-[#735315]"
           aria-label="Alejar mapa"
           title="Alejar"
         >
@@ -1561,7 +1561,7 @@ export function Overworld2D({
         <button
           type="button"
           onClick={() => cameraApiRef.current?.focusIsland(moduleInfo.index)}
-          className="w-8 h-8 rounded-lg border-2 border-[#2D2A26] bg-[#FAF3E7]/95 hover:bg-[#6B8E6A] hover:text-white text-[#2D2A26] shadow-[0_2px_0_#2D2A26] flex items-center justify-center cursor-pointer"
+          className="w-8 h-8 rounded-lg border-2 border-[#2D2A26] bg-[#FAF3E7]/95 hover:bg-[#6B8E6A] hover:text-white text-[#2D2A26] shadow-[0_2px_0_#2D2A26] flex items-center justify-center cursor-pointer dark:bg-[#3D3833] dark:hover:bg-[#356C4E]"
           aria-label="Centrar en mi isla actual"
           title="Centrar en mi isla"
         >

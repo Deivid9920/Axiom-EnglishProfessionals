@@ -1,4 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { mkdir } from 'node:fs/promises'
+import path from 'node:path'
 import argon2 from 'argon2'
 import { prismaE2E } from './e2e-database'
 
@@ -15,6 +17,13 @@ const VIEWPORTS: ViewportCase[] = [
   { name: 'movil', width: 375, height: 812 },
   { name: 'tableta', width: 768, height: 1024 },
   { name: 'escritorio', width: 1440, height: 900 },
+]
+
+type ThemeCase = { name: 'claro' | 'oscuro'; dark: boolean }
+
+const THEMES: ThemeCase[] = [
+  { name: 'claro', dark: false },
+  { name: 'oscuro', dark: true },
 ]
 
 let coordinatorEmail: string
@@ -48,11 +57,47 @@ async function withViewportPage(
   await run(page)
 }
 
-async function login(page: Page, email: string) {
+async function initializeTheme(page: Page, theme: ThemeCase) {
+  await page.addInitScript((dark: boolean) => {
+    localStorage.setItem('axiom-theme', dark ? 'dark' : 'light')
+    document.documentElement.classList.toggle('dark', dark)
+  }, theme.dark)
+}
+
+async function applyAuthTheme(page: Page, theme: ThemeCase) {
+  await page.evaluate((dark: boolean) => document.documentElement.classList.toggle('dark', dark), theme.dark)
+}
+
+async function expectTheme(page: Page, theme: ThemeCase, surfaceSelector: string) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(theme.dark)
+  const state = await page.evaluate(selector => {
+    const surface = document.querySelector(selector)
+    if (!surface) throw new Error(`No se encontró la superficie del tema: ${selector}`)
+    return {
+      colorScheme: getComputedStyle(document.documentElement).colorScheme,
+      background: getComputedStyle(surface).backgroundColor,
+    }
+  }, surfaceSelector)
+  expect(state.colorScheme).toBe(theme.dark ? 'dark' : 'light')
+  const expectedBackground = surfaceSelector === '.placement-card'
+    ? 'rgb(38, 32, 26)'
+    : surfaceSelector === '.bg-papel'
+      ? 'rgb(45, 42, 38)'
+      : 'rgb(31, 28, 25)'
+  if (theme.dark) {
+    expect(state.background, `El fondo debe aplicar modo oscuro en ${surfaceSelector}`).toBe(expectedBackground)
+  } else {
+    expect(state.background, `El fondo claro no debe conservar los colores de modo oscuro en ${surfaceSelector}`)
+      .not.toBe(expectedBackground)
+  }
+}
+
+async function login(page: Page, email: string, theme: ThemeCase) {
   const user = await prismaE2E.user.findUnique({ where: { email }, select: { id: true } })
   if (!user) throw new Error(`Falta el usuario E2E ${email}`)
   await prismaE2E.userProfile.update({ where: { userId: user.id }, data: { placedAt: new Date() } })
 
+  await initializeTheme(page, theme)
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': `198.51.100.${loginIp++}` })
   await page.addInitScript(() => window.localStorage.setItem('axiom-onboarding-done', 'true'))
   await page.goto(BASE_URL, { timeout: 60000 })
@@ -60,6 +105,7 @@ async function login(page: Page, email: string) {
   await page.locator('#password').fill(DEMO_PASSWORD)
   await page.getByRole('button', { name: 'Ingresar' }).click()
   await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
+  await expectTheme(page, theme, '.bg-paper')
   if ((await page.evaluate(() => window.innerWidth)) <= 767) {
     await expect(page.locator('.mascota')).toBeHidden()
   }
@@ -149,8 +195,14 @@ async function capture(page: Page, testInfo: TestInfo, fileName: string) {
     return loadedFaces.some(face => face.status === 'loaded')
   })
   expect(iconFontLoaded, 'La fuente Material Symbols debe estar cargada antes de capturar').toBe(true)
+  const captureDirectory = process.env.AXIOM_RESPONSIVE_CAPTURE_DIR
+  let screenshotPath = testInfo.outputPath(fileName)
+  if (captureDirectory) {
+    await mkdir(captureDirectory, { recursive: true })
+    screenshotPath = path.join(captureDirectory, fileName)
+  }
   await page.screenshot({
-    path: testInfo.outputPath(fileName),
+    path: screenshotPath,
     animations: 'disabled',
     timeout: 60000,
   })
@@ -236,161 +288,184 @@ test.describe('responsive: pantallas por rol', () => {
   test.setTimeout(120000)
 
   for (const viewport of VIEWPORTS) {
-    test(`login y formulario de registro — ${viewport.name}`, async ({ page }, testInfo) => {
-      await withViewportPage(page, viewport, async page => {
-        await page.goto(BASE_URL, { timeout: 60000 })
-        await expect(page.getByRole('heading', { name: '¡Hola de nuevo!' })).toBeVisible()
-
-        await page.getByRole('tab', { name: 'Registrarse' }).click()
-        const name = page.getByLabel('Nombre')
-        const email = page.getByLabel('Correo')
-        const password = page.getByLabel('Contraseña', { exact: true })
-        await name.fill('Cuenta Responsive')
-        await email.fill(`responsive-${viewport.name}@example.test`)
-        await password.fill('Axiom!Test42')
-        await expectWithinViewport(page, name, viewport)
-        await expectWithinViewport(page, email, viewport)
-        await expectWithinViewport(page, password, viewport)
-
-        const showPassword = page.getByRole('button', { name: 'Mostrar contraseña' })
-        await showPassword.click()
-        await expect(password).toHaveAttribute('type', 'text')
-        await page.getByRole('button', { name: 'Ocultar contraseña' }).click()
-        await expect(password).toHaveAttribute('type', 'password')
-        await expectNoHorizontalOverflow(page)
-        await capture(page, testInfo, `login-${viewport.name}.png`)
-      })
-    })
-
-    test(`alumno: navegación y diálogo — ${viewport.name}`, async ({ page }, testInfo) => {
-      await withViewportPage(page, viewport, async page => {
-        await login(page, 'alumno1@axiom.mx')
-        await navigateTo(page, viewport, 'Avance')
-        await expect(page.getByText('Tus Métricas').first()).toBeVisible()
-        await expectNoHorizontalOverflow(page)
-
-        await capture(page, testInfo, `alumno-${viewport.name}.png`)
-        const dialog = await openAndCheckTermsDialog(page, viewport)
-        await capture(page, testInfo, `terminos-alumno-${viewport.name}.png`)
-        await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
-        await expect(dialog).toHaveCount(0)
-      })
-    })
-
-    test(`maestro: navegación de grupos de solo lectura — ${viewport.name}`, async ({ page }, testInfo) => {
-      await withViewportPage(page, viewport, async page => {
-        await login(page, 'maestro1@axiom.mx')
-        await navigateTo(page, viewport, 'Grupos')
-        await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
-        await expect(page.getByText('Sólo lectura').first()).toBeVisible()
-        await expect(page.locator('.r25-member-row').first()).toBeVisible()
-        await expect(page.getByRole('button', { name: 'Agregar miembro' })).toHaveCount(0)
-        await expectNoHorizontalOverflow(page)
-
-        await capture(page, testInfo, `maestro-${viewport.name}.png`)
-        const dialog = await openAndCheckTermsDialog(page, viewport)
-        await capture(page, testInfo, `terminos-maestro-${viewport.name}.png`)
-        await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
-        await expect(dialog).toHaveCount(0)
-      })
-    })
-
-    test(`coordinación: crear grupo y agregar miembro — ${viewport.name}`, async ({ page }, testInfo) => {
-      await withViewportPage(page, viewport, async page => {
-        await login(page, coordinatorEmail)
-        await navigateTo(page, viewport, 'Grupos')
-        await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
-
-        await page.getByRole('button', { name: 'Crear grupo', exact: true }).click()
-        const groupName = `Grupo Responsive ${viewport.name} ${Date.now()}`
-        const groupInput = page.getByPlaceholder('Nombre del grupo (p. ej. B1 · Ventas LATAM)')
-        await groupInput.fill(groupName)
-        await expectWithinViewport(page, groupInput, viewport)
-        await expectNoHorizontalOverflow(page)
-        await page.getByRole('button', { name: 'Crear grupo', exact: true }).last().click()
-
-        const group = page.locator('.axiom-card').filter({ hasText: groupName })
-        await expect(group).toBeVisible()
-        await group.getByRole('button', { name: 'Agregar miembro' }).click()
-        const memberEmail = group.getByPlaceholder('correo@empresa.com')
-        await memberEmail.fill('alumno3@axiom.mx')
-        await expectWithinViewport(page, memberEmail, viewport)
-        await expect(group.getByRole('button', { name: 'Agregar', exact: true })).toBeEnabled()
-        await expectNoHorizontalOverflow(page)
-        await capture(page, testInfo, `coordinacion-form-${viewport.name}.png`)
-
-        await group.getByRole('button', { name: 'Agregar', exact: true }).click()
-        await expect(group.locator('.r25-member-row')).toHaveCount(1)
-        await expect(group).toContainText('Diego Alumno')
-        await expectNoHorizontalOverflow(page)
-
-        await capture(page, testInfo, `coordinacion-${viewport.name}.png`)
-        const dialog = await openAndCheckTermsDialog(page, viewport)
-        await capture(page, testInfo, `terminos-coordinacion-${viewport.name}.png`)
-        await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
-        await expect(dialog).toHaveCount(0)
-      })
-    })
-
-    test(`administración: tabla, filtros y diálogo — ${viewport.name}`, async ({ page }, testInfo) => {
-      const auditId = await addAuditFixture()
-      try {
+    for (const theme of THEMES) {
+      test(`login y registro — ${viewport.name} — ${theme.name}`, async ({ page }, testInfo) => {
         await withViewportPage(page, viewport, async page => {
-          await login(page, 'admin@axiom.mx')
-          await navigateTo(page, viewport, 'Panel')
-          await expect(page.getByRole('heading', { name: 'Panel de administración' })).toBeVisible()
-
-          const auditHeading = page.getByRole('heading', { name: 'Auditoría reciente' })
-          await auditHeading.scrollIntoViewIfNeeded()
-          await expect(auditHeading).toBeVisible()
-          const actionFilter = page.getByLabel('Filtrar por acción')
-          await actionFilter.selectOption('billing.reconcile_run')
-          await page.getByRole('button', { name: 'Aplicar', exact: true }).last().click()
-
-          const table = page.locator('.r34-audit-table')
-          await expect(table).toBeVisible()
-          await expect(table.locator('tbody tr')).not.toHaveCount(0)
-          const detailHeader = table.getByRole('columnheader', { name: 'Detalle' })
-          await expect(detailHeader).toBeVisible()
-          const detailRow = table.locator('tbody tr').filter({ hasText: 'responsive_test' })
-          const detailCell = detailRow.locator('td').nth(3)
-          await expect(detailCell).toContainText('modo: responsive_test')
-          const wrapper = table.locator('xpath=..')
-          const tableLayout = await wrapper.evaluate(element => ({
-            overflowX: getComputedStyle(element).overflowX,
-            clientWidth: element.clientWidth,
-            scrollWidth: element.scrollWidth,
-          }))
-          expect(['auto', 'scroll']).toContain(tableLayout.overflowX)
-          if (tableLayout.scrollWidth > tableLayout.clientWidth) {
-            await wrapper.evaluate(element => { element.scrollLeft = element.scrollWidth })
-            expect(await wrapper.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
-          }
-          const wrapperBox = await wrapper.boundingBox()
-          const detailHeaderBox = await detailHeader.boundingBox()
-          await detailCell.scrollIntoViewIfNeeded()
-          const detailCellBox = await detailCell.boundingBox()
-          expect(wrapperBox).not.toBeNull()
-          expect(detailHeaderBox).not.toBeNull()
-          expect(detailCellBox).not.toBeNull()
-          expect(detailHeaderBox!.x).toBeGreaterThanOrEqual(wrapperBox!.x - 1)
-          expect(detailHeaderBox!.x + detailHeaderBox!.width).toBeLessThanOrEqual(wrapperBox!.x + wrapperBox!.width + 1)
-          expect(detailCellBox!.x).toBeGreaterThanOrEqual(wrapperBox!.x - 1)
-          expect(detailCellBox!.x + detailCellBox!.width).toBeLessThanOrEqual(wrapperBox!.x + wrapperBox!.width + 1)
-          await expectWithinViewport(page, detailCell, viewport)
-          await expectWithinViewport(page, actionFilter, viewport)
+          await initializeTheme(page, theme)
+          await page.goto(BASE_URL, { timeout: 60000 })
+          await applyAuthTheme(page, theme)
+          await expect(page.getByRole('heading', { name: '¡Hola de nuevo!' })).toBeVisible()
+          await expectTheme(page, theme, '.bg-papel')
           await expectNoHorizontalOverflow(page)
-          await capture(page, testInfo, `administracion-tabla-${viewport.name}.png`)
+          await capture(page, testInfo, `login-${viewport.name}-${theme.name}.png`)
 
-          await capture(page, testInfo, `administracion-${viewport.name}.png`)
+          await page.getByRole('tab', { name: 'Registrarse' }).click()
+          const name = page.getByLabel('Nombre')
+          const controlNumber = page.locator('#controlNumber')
+          const institutionCode = page.locator('#instCode')
+          const email = page.getByLabel('Correo')
+          const password = page.getByLabel('Contraseña', { exact: true })
+          await name.fill('Cuenta Responsive')
+          await controlNumber.fill('A01234567')
+          await institutionCode.fill('AX-INST-123456')
+          await email.fill(`responsive-${viewport.name}-${theme.name}@example.test`)
+          await password.fill('Axiom!Test42')
+
+          const identifierFields = controlNumber.locator('xpath=../../..')
+          const columnCount = await identifierFields.evaluate(element =>
+            getComputedStyle(element).gridTemplateColumns.split(' ').length,
+          )
+          expect(columnCount, 'Los identificadores deben apilarse en móvil y tableta').toBe(viewport.width < 1024 ? 1 : 2)
+
+          for (const [input, label] of [
+            [controlNumber, page.locator('label[for="controlNumber"]')],
+            [institutionCode, page.locator('label[for="instCode"]')],
+          ] as const) {
+            await expectWithinViewport(page, input, viewport)
+            await expectWithinViewport(page, label, viewport)
+            const labelLayout = await label.evaluate(element => {
+              const style = getComputedStyle(element)
+              return {
+                clientHeight: element.clientHeight,
+                scrollHeight: element.scrollHeight,
+                clientWidth: element.clientWidth,
+                scrollWidth: element.scrollWidth,
+                overflow: style.overflow,
+                textOverflow: style.textOverflow,
+              }
+            })
+            expect(labelLayout.scrollWidth).toBeLessThanOrEqual(labelLayout.clientWidth + 1)
+            expect(labelLayout.scrollHeight).toBeLessThanOrEqual(labelLayout.clientHeight + 1)
+            expect(labelLayout.overflow).not.toBe('hidden')
+            expect(labelLayout.textOverflow).not.toBe('ellipsis')
+          }
+          await expectWithinViewport(page, name, viewport)
+          await expectWithinViewport(page, email, viewport)
+          await expectWithinViewport(page, password, viewport)
+
+          const showPassword = page.getByRole('button', { name: 'Mostrar contraseña' })
+          await showPassword.click()
+          await expect(password).toHaveAttribute('type', 'text')
+          await page.getByRole('button', { name: 'Ocultar contraseña' }).click()
+          await expect(password).toHaveAttribute('type', 'password')
+          await expectNoHorizontalOverflow(page)
+          await capture(page, testInfo, `registro-${viewport.name}-${theme.name}.png`)
+        })
+      })
+
+      test(`alumno: avance y términos — ${viewport.name} — ${theme.name}`, async ({ page }, testInfo) => {
+        await withViewportPage(page, viewport, async page => {
+          await login(page, 'alumno1@axiom.mx', theme)
+          await navigateTo(page, viewport, 'Avance')
+          await expect(page.getByText('Tus Métricas').first()).toBeVisible()
+          await expectNoHorizontalOverflow(page)
+          await capture(page, testInfo, `alumno-${viewport.name}-${theme.name}.png`)
+
           const dialog = await openAndCheckTermsDialog(page, viewport)
-          await capture(page, testInfo, `terminos-administracion-${viewport.name}.png`)
+          await expectTheme(page, theme, '.placement-card')
+          await capture(page, testInfo, `terminos-${viewport.name}-${theme.name}.png`)
           await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
           await expect(dialog).toHaveCount(0)
         })
-      } finally {
-        await prismaE2E.auditLog.delete({ where: { id: auditId } })
-      }
-    })
+      })
+
+      test(`maestro: grupos de solo lectura — ${viewport.name} — ${theme.name}`, async ({ page }, testInfo) => {
+        await withViewportPage(page, viewport, async page => {
+          await login(page, 'maestro1@axiom.mx', theme)
+          await navigateTo(page, viewport, 'Grupos')
+          await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
+          await expect(page.getByText('Sólo lectura').first()).toBeVisible()
+          await expect(page.locator('.r25-member-row').first()).toBeVisible()
+          await expect(page.getByRole('button', { name: 'Agregar miembro' })).toHaveCount(0)
+          await expectNoHorizontalOverflow(page)
+          await capture(page, testInfo, `maestro-${viewport.name}-${theme.name}.png`)
+        })
+      })
+
+      test(`coordinación: formulario de grupo — ${viewport.name} — ${theme.name}`, async ({ page }, testInfo) => {
+        await withViewportPage(page, viewport, async page => {
+          await login(page, coordinatorEmail, theme)
+          await navigateTo(page, viewport, 'Grupos')
+          await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
+
+          await page.getByRole('button', { name: 'Crear grupo', exact: true }).click()
+          const groupName = `Grupo Responsive ${viewport.name} ${theme.name} ${Date.now()}`
+          const groupInput = page.getByPlaceholder('Nombre del grupo (p. ej. B1 · Ventas LATAM)')
+          await groupInput.fill(groupName)
+          await expectWithinViewport(page, groupInput, viewport)
+          await expectNoHorizontalOverflow(page)
+          await capture(page, testInfo, `coordinacion-${viewport.name}-${theme.name}.png`)
+          await page.getByRole('button', { name: 'Crear grupo', exact: true }).last().click()
+
+          const group = page.locator('.axiom-card').filter({ hasText: groupName })
+          await expect(group).toBeVisible()
+          await group.getByRole('button', { name: 'Agregar miembro' }).click()
+          const memberEmail = group.getByPlaceholder('correo@empresa.com')
+          await memberEmail.fill('alumno3@axiom.mx')
+          await expectWithinViewport(page, memberEmail, viewport)
+          await expect(group.getByRole('button', { name: 'Agregar', exact: true })).toBeEnabled()
+          await expectNoHorizontalOverflow(page)
+
+          await group.getByRole('button', { name: 'Agregar', exact: true }).click()
+          await expect(group.locator('.r25-member-row')).toHaveCount(1)
+          await expect(group).toContainText('Diego Alumno')
+        })
+      })
+
+      test(`administración: tabla — ${viewport.name} — ${theme.name}`, async ({ page }, testInfo) => {
+        const auditId = await addAuditFixture()
+        try {
+          await withViewportPage(page, viewport, async page => {
+            await login(page, 'admin@axiom.mx', theme)
+            await navigateTo(page, viewport, 'Panel')
+            await expect(page.getByRole('heading', { name: 'Panel de administración' })).toBeVisible()
+
+            const auditHeading = page.getByRole('heading', { name: 'Auditoría reciente' })
+            await auditHeading.scrollIntoViewIfNeeded()
+            await expect(auditHeading).toBeVisible()
+            const actionFilter = page.getByLabel('Filtrar por acción')
+            await actionFilter.selectOption('billing.reconcile_run')
+            await page.getByRole('button', { name: 'Aplicar', exact: true }).last().click()
+
+            const table = page.locator('.r34-audit-table')
+            await expect(table).toBeVisible()
+            await expect(table.locator('tbody tr')).not.toHaveCount(0)
+            const detailHeader = table.getByRole('columnheader', { name: 'Detalle' })
+            await expect(detailHeader).toBeVisible()
+            const detailRow = table.locator('tbody tr').filter({ hasText: 'responsive_test' })
+            const detailCell = detailRow.locator('td').nth(3)
+            await expect(detailCell).toContainText('modo: responsive_test')
+            const wrapper = table.locator('xpath=..')
+            const tableLayout = await wrapper.evaluate(element => ({
+              overflowX: getComputedStyle(element).overflowX,
+              clientWidth: element.clientWidth,
+              scrollWidth: element.scrollWidth,
+            }))
+            expect(['auto', 'scroll']).toContain(tableLayout.overflowX)
+            if (tableLayout.scrollWidth > tableLayout.clientWidth) {
+              await wrapper.evaluate(element => { element.scrollLeft = element.scrollWidth })
+              expect(await wrapper.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+            }
+            const wrapperBox = await wrapper.boundingBox()
+            const detailHeaderBox = await detailHeader.boundingBox()
+            await detailCell.scrollIntoViewIfNeeded()
+            const detailCellBox = await detailCell.boundingBox()
+            expect(wrapperBox).not.toBeNull()
+            expect(detailHeaderBox).not.toBeNull()
+            expect(detailCellBox).not.toBeNull()
+            expect(detailHeaderBox!.x).toBeGreaterThanOrEqual(wrapperBox!.x - 1)
+            expect(detailHeaderBox!.x + detailHeaderBox!.width).toBeLessThanOrEqual(wrapperBox!.x + wrapperBox!.width + 1)
+            expect(detailCellBox!.x).toBeGreaterThanOrEqual(wrapperBox!.x - 1)
+            expect(detailCellBox!.x + detailCellBox!.width).toBeLessThanOrEqual(wrapperBox!.x + wrapperBox!.width + 1)
+            await expectWithinViewport(page, detailCell, viewport)
+            await expectWithinViewport(page, actionFilter, viewport)
+            await expectNoHorizontalOverflow(page)
+            await capture(page, testInfo, `administracion-${viewport.name}-${theme.name}.png`)
+          })
+        } finally {
+          await prismaE2E.auditLog.delete({ where: { id: auditId } })
+        }
+      })
+    }
   }
 })

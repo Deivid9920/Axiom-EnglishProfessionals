@@ -283,7 +283,7 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
                 </div>
               )}
               {mode === 'register' && (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                   <div className="space-y-2">
                     <label htmlFor="controlNumber" className="block text-sm font-semibold text-carbon ml-1">Núm. de control <span className="text-grafito font-normal">(opcional)</span></label>
                     <div className="relative">
@@ -780,7 +780,7 @@ function TermsModal({ onClose }: { onClose: () => void }) {
             </div>
             <button data-dialog-initial-focus onClick={onClose} className="axiom-iconbtn" aria-label="Cerrar"><MS name="close" className="!text-[20px]" /></button>
           </div>
-          <div className="terms-body mt-5 space-y-4 text-[13px] leading-relaxed">
+          <div className="terms-body mt-5 space-y-4 text-[13px] leading-relaxed" tabIndex={0} aria-label="Contenido de términos y condiciones">
             <section>
               <h3>1. Naturaleza del servicio</h3>
               <p>Axiom es una plataforma de aprendizaje de inglés en <b>fase Alpha</b>: se encuentra en desarrollo activo y sus funciones, contenidos y disponibilidad pueden cambiar sin aviso previo. El servicio se ofrece «tal cual», sin garantías de funcionamiento ininterrumpido ni de resultados académicos específicos.</p>

@@ -1080,7 +1080,7 @@ export function WorldMap2D({
           <button
             type="button"
             onClick={() => onOpenModule(currentCard.code)}
-            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#2D2A26] bg-[#E9B83E] hover:bg-[#E76F51] hover:text-white px-4 py-1.5 text-xs font-black text-[#2D2A26] shadow-[0_3px_0_#2D2A26] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#2D2A26] bg-[#E9B83E] hover:bg-[#E76F51] hover:text-white px-4 py-1.5 text-xs font-black text-[#2D2A26] shadow-[0_3px_0_#2D2A26] transition-colors cursor-pointer dark:bg-[#735315] dark:hover:bg-[#6B3025]"
           >
             <MS name="explore" className="!text-[16px]" />
             <span>Ir a Isla {ROMAN[currentCard.index - 1]} ({currentCard.level})</span>
@@ -1127,7 +1127,7 @@ export function WorldMap2D({
               onDoubleClick={() => (unlocked ? onOpenModule(mod.code) : setPreviewMod(mod))}
               title="Clic para girar el planeta a esta parada · Doble clic para abrir"
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold border transition-all cursor-pointer ${isCur
-                ? 'border-[#2D2A26] bg-[#E9B83E] text-[#2D2A26] shadow-[0_2px_0_#2D2A26]'
+                ? 'border-[#2D2A26] bg-[#E9B83E] text-[#2D2A26] shadow-[0_2px_0_#2D2A26] dark:bg-[#735315]'
                 : done
                   ? 'border-[#6B8E6A] bg-[#6B8E6A]/15 text-[#2D2A26] hover:bg-[#6B8E6A]/25'
                   : unlocked

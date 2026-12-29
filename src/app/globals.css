@@ -892,6 +892,7 @@
 .dark .text-\[\#0E8A7C\] { color: #6CC7B8 !important; }
 .dark .text-\[\#6B8E6A\] { color: #9DBE96 !important; }
 .dark .bg-\[\#F4DDD2\] { background-color: rgba(184, 92, 60, 0.15) !important; }
+.dark .bg-\[\#D7F1EA\] { background-color: rgba(20, 160, 133, 0.18) !important; }
 .dark .bg-red-50 { background-color: rgba(226, 75, 74, 0.14) !important; }
 
 /* Modo oscuro: gráficas Recharts (ejes, mallas y tooltips legibles) */
@@ -1475,6 +1476,7 @@
 .dark .footer-alpha { color: #3FBFA9; }
 .footer-line { font-size: 11px; font-weight: 600; color: var(--color-muted-navy); }
 .footer-line.dim { color: #5D5751; }
+.dark .footer-line.dim { color: #B8AFA1; }
 .footer-terms { background: none; border: none; padding: 0; margin-top: 3px; font-size: 11px; font-weight: 700; color: #0A6B60; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .footer-terms:hover { color: #0C7E71; }
 .dark .footer-terms { color: #3FBFA9; }
@@ -1987,6 +1989,9 @@
 .r25-add-btn { display: flex; align-items: center; justify-content: center; gap: 0.4rem; width: 100%; padding: 0.65rem; border-radius: 0.9rem; border: 1.5px dashed rgba(20, 160, 133, 0.4); background: rgba(20, 160, 133, 0.04); color: #0A6B60; font-size: 12px; font-weight: 700; transition: all 0.35s cubic-bezier(0.22,1,0.36,1); }
 .r25-add-btn:hover { background: rgba(20, 160, 133, 0.1); border-color: #14A085; }
 .dark .r25-member-row { background: rgba(255, 255, 255, 0.04); }
+.dark .r25-inst-badge { background: rgba(20, 160, 133, 0.18); color: #9BE8D9; }
+.dark .r25-cefr-chip { background: #3D3833 !important; color: #FAF3E7 !important; }
+.dark .r25-add-btn { color: #9BE8D9; }
 .dark .r25-seg-btn.active { background: #14A085; color: #fff; }
 
 /* ============ R26 — COORDINACIÓN FASE 2 (instituciones, métricas, importación) ============ */
@@ -1997,6 +2002,7 @@
 .r26-status-badge { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: 0.02em; flex-shrink: 0; }
 .r26-status-badge.verified { background: rgba(20, 160, 133, 0.14); color: #0A6B60; }
 .r26-status-badge.pending { background: rgba(233, 162, 59, 0.16); color: #B27A18; }
+.dark .r26-status-badge.verified { background: rgba(20, 160, 133, 0.18); color: #9BE8D9; }
 .r26-inst-code-note { display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.6rem 0.75rem; border-radius: 0.8rem; background: rgba(127, 203, 194, 0.14); border: 1px solid rgba(127, 203, 194, 0.4); color: #0F7D68; font-size: 11px; margin-bottom: 0.75rem; }
 .r26-metrics { background: rgba(20, 160, 133, 0.03); border: 1px solid rgba(20, 160, 133, 0.15); border-radius: 0.9rem; padding: 0.75rem; }
 .r26-metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
@@ -2150,6 +2156,7 @@
   transition: background 0.15s;
 }
 .r31-emails-apply:hover { background: rgba(20, 160, 133, 0.18); }
+.dark .r31-emails-apply { background: rgba(20, 160, 133, 0.22); color: #9BE8D9; }
 .r31-emails-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .r31-emails-table th {
   text-align: left; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em;

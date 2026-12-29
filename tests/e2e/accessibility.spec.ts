@@ -40,6 +40,21 @@ async function expectNoSeriousAxeViolations(page: Page) {
   expect(failures, 'axe serious/critical accessibility violations').toEqual([])
 }
 
+async function enableDarkAuthTheme(page: Page) {
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark')
+  await expect.poll(() => page.locator('.bg-papel').first().evaluate(element => getComputedStyle(element).backgroundColor))
+    .toBe('rgb(45, 42, 38)')
+}
+
+async function switchAppToDarkTheme(page: Page) {
+  await page.getByRole('button', { name: 'Cambiar a modo noche' }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(true)
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark')
+  await expect.poll(() => page.locator('.bg-paper').first().evaluate(element => getComputedStyle(element).backgroundColor))
+    .toBe('rgb(31, 28, 25)')
+}
+
 async function createCoordinatorAccount() {
   const role = await prismaE2E.role.findUnique({ where: { name: 'COORDINADOR' } })
   if (!role) throw new Error('Falta el rol COORDINADOR en la base E2E')
@@ -70,10 +85,16 @@ test('axe: inicio de sesión público', async ({ page }) => {
   await page.goto('/', { timeout: 60000 })
   await expect(page.getByRole('heading', { name: '¡Hola de nuevo!' })).toBeVisible()
   await expectNoSeriousAxeViolations(page)
+  await page.getByRole('tab', { name: 'Registrarse' }).click()
+  await expectNoSeriousAxeViolations(page)
+  await enableDarkAuthTheme(page)
+  await expectNoSeriousAxeViolations(page)
 })
 
 test('axe: pantalla principal de alumno', async ({ page }) => {
   await login(page, 'alumno1@axiom.mx', '198.51.100.61')
+  await expectNoSeriousAxeViolations(page)
+  await switchAppToDarkTheme(page)
   await expectNoSeriousAxeViolations(page)
 })
 
@@ -81,6 +102,8 @@ test('axe: grupos en modo de solo lectura para maestro', async ({ page }) => {
   await login(page, 'maestro1@axiom.mx', '198.51.100.62')
   await page.getByRole('button', { name: /Grupos/ }).first().click()
   await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
+  await expectNoSeriousAxeViolations(page)
+  await switchAppToDarkTheme(page)
   await expectNoSeriousAxeViolations(page)
 })
 
@@ -90,12 +113,16 @@ test('axe: pantalla principal de coordinación', async ({ page }) => {
   await page.getByRole('button', { name: /Grupos/ }).first().click()
   await expect(page.getByRole('heading', { name: 'Coordinación' })).toBeVisible()
   await expectNoSeriousAxeViolations(page)
+  await switchAppToDarkTheme(page)
+  await expectNoSeriousAxeViolations(page)
 })
 
 test('axe: panel de administración y teclado en diálogo de términos', async ({ page }) => {
   await login(page, 'admin@axiom.mx', '198.51.100.64')
   await page.getByRole('button', { name: /Panel/ }).first().click()
   await expect(page.getByRole('heading', { name: 'Panel de administración' })).toBeVisible()
+  await expectNoSeriousAxeViolations(page)
+  await switchAppToDarkTheme(page)
   await expectNoSeriousAxeViolations(page)
 
   const trigger = page.getByRole('button', { name: 'Términos y condiciones' })
@@ -107,12 +134,20 @@ test('axe: panel de administración y teclado en diálogo de términos', async (
   const confirmButton = dialog.getByRole('button', { name: 'Entendido, cerrar' })
   await expect(dialog).toBeVisible()
   await expect(closeButton).toBeFocused()
+  await expectNoSeriousAxeViolations(page)
+  await closeButton.focus()
+  await page.keyboard.press('Tab')
+  await expect(dialog.locator('.terms-body')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(confirmButton).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(closeButton).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(confirmButton).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(dialog.locator('.terms-body')).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(closeButton).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
