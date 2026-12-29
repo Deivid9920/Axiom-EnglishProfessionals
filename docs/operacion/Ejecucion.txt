@@ -224,7 +224,6 @@ CONSEJOS DE EJECUCIÓN
 
 
 RESPALDO Y RESTAURACION DE SQLITE
----------------------------------
 Los comandos requieren Bun y rutas explícitas. El destino debe ser un
 archivo nuevo dentro de un directorio ya existente: los scripts fallan
 si el destino ya existe, para no sobrescribir una base persistente.
@@ -258,7 +257,6 @@ tenga montado ese volumen. Detén la aplicación antes de la restauración
 y del cambio controlado de la base activa.
 
 PRUEBA REPRODUCIBLE EN CONTENEDOR BUN (WINDOWS / POWERSHELL)
--------------------------------------------------------------
 Esta secuencia se probó con Docker Engine 29.7.2 y oven/bun:1.3.14.
 Usa solo el volumen nuevo axiom-calidad-cierre-disposable-db, una
 carpeta host temporal para el respaldo y una carpeta temporal con los

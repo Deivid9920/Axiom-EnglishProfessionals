@@ -152,3 +152,43 @@ test('axe: panel de administración y teclado en diálogo de términos', async (
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
 })
+
+test('toast de inicio no tapa la mascota ni el diálogo y conserva su anuncio', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await login(page, 'admin@axiom.mx', '198.51.100.65')
+
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: /sesión iniciada/i })
+  await expect(toast).toBeVisible()
+  const announcement = page.locator('section[aria-live="polite"][data-react-aria-top-layer]')
+  await expect(announcement).toContainText(/sesión iniciada/i)
+  await expect(announcement).toHaveAttribute('aria-live', 'polite')
+  await expect(announcement).not.toHaveAttribute('aria-hidden', 'true')
+  const toastLayerZ = await toast.evaluate(element => {
+    const toaster = element.closest<HTMLElement>('[data-sonner-toaster]')
+    if (!toaster) throw new Error('No se encontró la capa del toast')
+    return Number.parseInt(getComputedStyle(toaster).zIndex, 10)
+  })
+
+  const toastBox = await toast.boundingBox()
+  const mascotBox = await page.locator('.mascota').boundingBox()
+  expect(toastBox).not.toBeNull()
+  expect(mascotBox).not.toBeNull()
+  const overlapsMascot = toastBox!.x < mascotBox!.x + mascotBox!.width
+    && toastBox!.x + toastBox!.width > mascotBox!.x
+    && toastBox!.y < mascotBox!.y + mascotBox!.height
+    && toastBox!.y + toastBox!.height > mascotBox!.y
+  expect(overlapsMascot, 'El toast no debe cubrir la mascota flotante').toBe(false)
+
+  await page.getByRole('button', { name: /Panel/ }).first().click()
+  await expect(page.getByRole('heading', { name: 'Panel de administración' })).toBeVisible()
+  const trigger = page.getByRole('button', { name: 'Términos y condiciones' })
+  await trigger.scrollIntoViewIfNeeded()
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'Términos y condiciones' })
+  await expect(dialog).toBeVisible()
+
+  const dialogLayerZ = await dialog.evaluate(element => Number.parseInt(getComputedStyle(element).zIndex, 10))
+  expect(dialogLayerZ).toBeGreaterThan(toastLayerZ)
+  await expect(announcement).toHaveAttribute('aria-live', 'polite')
+  await expect(announcement).not.toHaveAttribute('aria-hidden', 'true')
+})

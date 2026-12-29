@@ -101,9 +101,9 @@ const PASTEL = {
 
 // Axiom logo — letter "A" with animated draw-in lines + pulsing vertex nodes
 function AxiomLogo({ size = 32, light = false }: { size?: number; light?: boolean }) {
-  const stroke = light ? 'rgba(255, 251, 245, 0.55)' : '#2D2A26'
-  const fillMain = light ? '#FAF3E7' : '#2D2A26'
-  const fillDim = light ? 'rgba(255, 251, 245, 0.6)' : 'rgba(45, 42, 38, 0.45)'
+  const stroke = light ? 'rgba(255, 251, 245, 0.55)' : 'var(--color-carbon)'
+  const fillMain = light ? '#FAF3E7' : 'var(--color-carbon)'
+  const fillDim = light ? 'rgba(255, 251, 245, 0.6)' : 'color-mix(in srgb, var(--color-carbon) 45%, transparent)'
   return (
     <svg className="logo-svg" width={size} height={size} viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       {/* Left diagonal of the A */}
@@ -247,7 +247,8 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
                 key={i}
                 onClick={() => setMsgIdx(i)}
                 aria-label={`Ver mensaje ${i + 1}`}
-                className={`h-1.5 rounded-full transition-all duration-300 ${i === msgIdx ? 'w-8 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'}`}
+                aria-pressed={i === msgIdx}
+                className={`auth-message-indicator h-1.5 rounded-full transition-all duration-300 ${i === msgIdx ? 'w-8 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'}`}
               />
             ))}
           </div>
@@ -285,14 +286,14 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
               {mode === 'register' && (
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                   <div className="space-y-2">
-                    <label htmlFor="controlNumber" className="block text-sm font-semibold text-carbon ml-1">Núm. de control <span className="text-grafito font-normal">(opcional)</span></label>
+                    <label htmlFor="controlNumber" className="block text-sm font-semibold text-carbon ml-1 lg:min-h-[2.5rem]">Núm. de control <span className="text-grafito font-normal">(opcional)</span></label>
                     <div className="relative">
                       <MS name="badge" className="absolute left-4 top-1/2 -translate-y-1/2 text-grafito pointer-events-none" />
                       <Input id="controlNumber" value={controlNumber} onChange={e => setControlNumber(e.target.value)} placeholder="A01234567" maxLength={20} className="w-full pl-12 pr-3 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm h-12" />
                     </div>
                   </div>
                   <div className="space-y-2">
-                    <label htmlFor="instCode" className="block text-sm font-semibold text-carbon ml-1">Código de institución <span className="text-grafito font-normal">(opcional)</span></label>
+                    <label htmlFor="instCode" className="block text-sm font-semibold text-carbon ml-1 lg:min-h-[2.5rem]">Código de institución <span className="text-grafito font-normal">(opcional)</span></label>
                     <div className="relative">
                       <MS name="school" className="absolute left-4 top-1/2 -translate-y-1/2 text-grafito pointer-events-none" />
                       <Input id="instCode" value={instCode} onChange={e => setInstCode(e.target.value)} placeholder="AX-INST-XXXXXX" maxLength={32} className="w-full pl-12 pr-3 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm h-12 uppercase" />
@@ -308,7 +309,7 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
                 <label htmlFor="email" className="block text-sm font-semibold text-carbon ml-1">Correo</label>
                 <div className="relative">
                   <MS name="mail" className="absolute left-4 top-1/2 -translate-y-1/2 text-grafito pointer-events-none" />
-                  <Input id="email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="nombre@empresa.mx" autoComplete="email" className="w-full pl-12 pr-4 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm h-12" />
+                  <Input id="email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="nombre@empresa.mx" autoComplete="email" className="w-full pl-12 pr-4 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm md:text-[13px] lg:text-sm h-12" />
                 </div>
               </div>
               <div className="space-y-2">
@@ -668,7 +669,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <div className="axiom-ruler mt-10 no-print" />
                 <footer className="mt-4 mb-2 no-print">
                   <div className="footer-axiom">
-                    <p className="footer-alpha">Diseño en fase Alpha, contactenos para sugerencias y opiniones!!</p>
+                    <p className="footer-alpha">Diseño en fase Alpha, contáctenos para sugerencias y opiniones!!</p>
                     <p className="footer-line">Derechos de autor reservados</p>
                     <p className="footer-line dim">Desarrollado por equipo Axiom Enterprise</p>
                     <button onClick={() => setTermsOpen(true)} className="footer-terms">Términos y condiciones</button>

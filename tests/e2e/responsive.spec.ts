@@ -26,6 +26,21 @@ const THEMES: ThemeCase[] = [
   { name: 'oscuro', dark: true },
 ]
 
+function contrastRatio(foreground: string, background: string) {
+  const luminance = (color: string) => {
+    const channels = color.match(/\d+/g)?.slice(0, 3).map(Number)
+    if (!channels || channels.length !== 3) throw new Error(`Color no RGB: ${color}`)
+    const [red, green, blue] = channels.map(channel => {
+      const normalized = channel / 255
+      return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+  }
+  const first = luminance(foreground)
+  const second = luminance(background)
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
+}
+
 let coordinatorEmail: string
 let loginIp = 80
 
@@ -296,6 +311,30 @@ test.describe('responsive: pantallas por rol', () => {
           await applyAuthTheme(page, theme)
           await expect(page.getByRole('heading', { name: '¡Hola de nuevo!' })).toBeVisible()
           await expectTheme(page, theme, '.bg-papel')
+          if (theme.dark && viewport.width >= 768) {
+            const activeIndicator = page.locator('.auth-message-indicator[aria-pressed="true"]')
+            const indicatorBackground = await activeIndicator.evaluate(element => getComputedStyle(element).backgroundColor)
+            const primaryColor = await page.evaluate(primary => {
+              const sample = document.createElement('span')
+              sample.style.color = `var(${primary})`
+              document.body.append(sample)
+              const color = getComputedStyle(sample).color
+              sample.remove()
+              return color
+            }, '--primary')
+            expect(indicatorBackground).toBe(primaryColor)
+            const heroStops = await page.evaluate(() => ['--color-cacao', '--color-cacao-light', '--color-navy-light'].map(token => {
+              const sample = document.createElement('span')
+              sample.style.backgroundColor = `var(${token})`
+              document.body.append(sample)
+              const color = getComputedStyle(sample).backgroundColor
+              sample.remove()
+              return color
+            }))
+            for (const stop of heroStops) {
+              expect(contrastRatio(indicatorBackground, stop)).toBeGreaterThanOrEqual(3)
+            }
+          }
           await expectNoHorizontalOverflow(page)
           await capture(page, testInfo, `login-${viewport.name}-${theme.name}.png`)
 
@@ -338,6 +377,24 @@ test.describe('responsive: pantallas por rol', () => {
             expect(labelLayout.scrollHeight).toBeLessThanOrEqual(labelLayout.clientHeight + 1)
             expect(labelLayout.overflow).not.toBe('hidden')
             expect(labelLayout.textOverflow).not.toBe('ellipsis')
+          }
+          const placeholderLayout = await email.evaluate(element => {
+            const style = getComputedStyle(element)
+            const context = document.createElement('canvas').getContext('2d')
+            if (!context) throw new Error('No se pudo medir el placeholder')
+            context.font = style.font
+            return {
+              textWidth: context.measureText(element.getAttribute('placeholder') || '').width,
+              contentWidth: element.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
+            }
+          })
+          expect(placeholderLayout.textWidth).toBeLessThanOrEqual(placeholderLayout.contentWidth)
+          if (viewport.width >= 1024) {
+            const controlBox = await controlNumber.boundingBox()
+            const institutionBox = await institutionCode.boundingBox()
+            expect(controlBox).not.toBeNull()
+            expect(institutionBox).not.toBeNull()
+            expect(Math.abs(controlBox!.y - institutionBox!.y)).toBeLessThanOrEqual(1)
           }
           await expectWithinViewport(page, name, viewport)
           await expectWithinViewport(page, email, viewport)
@@ -393,12 +450,26 @@ test.describe('responsive: pantallas por rol', () => {
           const groupInput = page.getByPlaceholder('Nombre del grupo (p. ej. B1 · Ventas LATAM)')
           await groupInput.fill(groupName)
           await expectWithinViewport(page, groupInput, viewport)
+          if (theme.dark) {
+            const cancelButton = page.getByRole('button', { name: 'Cancelar', exact: true }).last()
+            const background = await cancelButton.evaluate(element => getComputedStyle(element).backgroundColor)
+            expect(background).not.toBe('rgb(255, 255, 255)')
+            expect(background).not.toBe('rgba(0, 0, 0, 0)')
+          }
           await expectNoHorizontalOverflow(page)
           await capture(page, testInfo, `coordinacion-${viewport.name}-${theme.name}.png`)
           await page.getByRole('button', { name: 'Crear grupo', exact: true }).last().click()
 
           const group = page.locator('.axiom-card').filter({ hasText: groupName })
           await expect(group).toBeVisible()
+          if (theme.dark) {
+            for (const actionName of ['Editar grupo', 'Eliminar grupo']) {
+              const button = group.getByRole('button', { name: actionName })
+              const background = await button.evaluate(element => getComputedStyle(element).backgroundColor)
+              expect(background).not.toBe('rgb(255, 255, 255)')
+              expect(background).not.toBe('rgba(0, 0, 0, 0)')
+            }
+          }
           await group.getByRole('button', { name: 'Agregar miembro' }).click()
           const memberEmail = group.getByPlaceholder('correo@empresa.com')
           await memberEmail.fill('alumno3@axiom.mx')
@@ -419,6 +490,15 @@ test.describe('responsive: pantallas por rol', () => {
             await login(page, 'admin@axiom.mx', theme)
             await navigateTo(page, viewport, 'Panel')
             await expect(page.getByRole('heading', { name: 'Panel de administración' })).toBeVisible()
+            if (theme.dark) {
+              const logo = page.locator('.axiom-topbar .logo-svg').first()
+              await expect(logo).toBeVisible()
+              const logoColors = await logo.evaluate(element => ({
+                stroke: getComputedStyle(element.querySelector('.l-line')!).stroke,
+                background: getComputedStyle(element.closest('.axiom-topbar')!).backgroundColor,
+              }))
+              expect(contrastRatio(logoColors.stroke, logoColors.background)).toBeGreaterThanOrEqual(3)
+            }
 
             const auditHeading = page.getByRole('heading', { name: 'Auditoría reciente' })
             await auditHeading.scrollIntoViewIfNeeded()

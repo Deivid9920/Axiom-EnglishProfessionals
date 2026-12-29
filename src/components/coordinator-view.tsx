@@ -352,8 +352,8 @@ function GroupCard({ group, institutions, onChanged }: {
                   <div className="text-[10px] text-[var(--color-muted-navy)]">{m.minutes30d} min · {timeAgo(m.lastActivityAt)}</div>
                 </div>
                 <div className="sm:hidden text-right">
-                  <div className="text-[11px] font-semibold text-[#2D2A26]">{m.sessions30d}s</div>
-                  <div className="text-[9px] text-[var(--color-muted-navy)]">{m.minutes30d}m</div>
+                  <div className="text-[11px] font-semibold text-[#2D2A26]">{m.sessions30d} ses.</div>
+                  <div className="text-[9px] text-[var(--color-muted-navy)]">{m.minutes30d} min</div>
                 </div>
                 {group.canManage && (
                   <button onClick={() => removeMember(m.userId, m.name || 'Miembro')} disabled={busy} className="r20-icon-btn flex-shrink-0" aria-label="Remover del grupo" title="Remover del grupo">

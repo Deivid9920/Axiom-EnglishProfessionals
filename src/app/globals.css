@@ -274,6 +274,12 @@
 .dark .auth-hero-warm {
   background: linear-gradient(135deg, #1F1C19 0%, #2D2A26 50%, #3D3833 100%);
 }
+.dark .auth-hero-warm .auth-message-indicator[aria-pressed="true"] {
+  background-color: var(--primary) !important;
+}
+.dark .logo-svg .l-line { stroke: var(--color-carbon); }
+.dark .logo-svg .l-node { fill: var(--color-carbon); }
+.dark .logo-svg .l-node:nth-child(n+4) { fill: var(--color-muted-navy); }
 .dark .sidebar-axiom { background: #1F1C19; }
 .dark .sidebar-axiom.expanded { background: #241F1B; border-right-color: rgba(255, 255, 255, 0.08); }
 .dark .sidebar-link { color: rgba(250, 243, 231, 0.55); }
@@ -1634,7 +1640,7 @@
 .dark .scene-sound { background: rgba(28,32,42,.82); color: #EDEAE4; border-color: rgba(255,255,255,.12); }
 
 /* ===================== R17 — MASCOTA «AXI» EL TECOLOTE ===================== */
-.mascota { position: fixed; right: 18px; bottom: 18px; z-index: 60; pointer-events: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.mascota { position: fixed; right: 18px; bottom: 6rem; z-index: 60; pointer-events: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .mascota-bubble { background: #FFFFFF; color: var(--color-carbon); border: 1.5px solid var(--color-border-soft); border-radius: 14px 14px 4px 14px; padding: 10px 14px; font-size: 12.5px; font-weight: 700; max-width: 230px; box-shadow: 0 8px 24px rgba(32,27,21,.14); animation: bubbleIn .45s cubic-bezier(.22,1,.36,1); line-height: 1.5; }
 @keyframes bubbleIn { from { opacity: 0; transform: translateY(8px) scale(.94); } to { opacity: 1; transform: none; } }
 .mascot-svg { filter: drop-shadow(0 6px 14px rgba(32,27,21,.18)); }
@@ -1828,6 +1834,7 @@
 .seg-btn { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.4rem 0.7rem; border-radius: 0.6rem; font-size: 11px; font-weight: 600; color: #6B6661; transition: all 0.4s cubic-bezier(0.22,1,0.36,1); }
 .seg-btn.active { background: #14A085; color: #fff; box-shadow: 0 2px 8px rgba(20,160,133,0.3); }
 .chip-toggle { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.4rem 0.7rem; border-radius: 999px; border: 1px solid var(--color-border-soft); background: #fff; font-size: 11px; font-weight: 600; color: #6B6661; transition: all 0.4s cubic-bezier(0.22,1,0.36,1); }
+.dark .chip-toggle { background: var(--color-papel); color: var(--color-carbon); }
 .chip-toggle:hover { border-color: rgba(20,160,133,0.4); }
 .chip-toggle.active { background: rgba(20,160,133,0.1); border: 1.5px solid #14A085; color: #0F7D68; }
 .chip-toggle:disabled { opacity: 1; color: #5B5651; cursor: default; }
@@ -1852,6 +1859,7 @@
 .r20-mini-btn.is-danger { color: #B23A39; }
 .r20-mini-btn.is-danger:hover:not(:disabled) { border-color: #E24B4A; color: #B23A39; }
 .r20-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 0.55rem; border: 1px solid var(--color-border-soft); background: #fff; color: #6B6661; transition: all 0.4s cubic-bezier(0.22,1,0.36,1); }
+.dark .r20-icon-btn { background: var(--color-papel); color: var(--color-carbon); }
 .r20-icon-btn:hover { border-color: #14A085; color: #0F7D68; }
 .r20-select { width: 100%; font-size: 13px; padding: 0.55rem 0.7rem; border-radius: 0.7rem; border: 1px solid var(--color-border-soft); background: #fff; color: #2D2A26; }
 .r20-input { width: 100%; font-size: 13px; padding: 0.55rem 0.7rem; border-radius: 0.7rem; border: 1px solid var(--color-border-soft); background: #fff; color: #2D2A26; }
