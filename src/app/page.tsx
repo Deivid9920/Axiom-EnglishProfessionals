@@ -752,15 +752,12 @@ function useDialogFocus<T extends HTMLElement>(onClose?: () => void) {
       return
     }
 
-    const first = focusable[0]
-    const last = focusable[focusable.length - 1]
-    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
-      event.preventDefault()
-      first.focus()
-    }
+    const activeIndex = focusable.indexOf(document.activeElement as HTMLElement)
+    let nextIndex: number
+    if (event.shiftKey) nextIndex = activeIndex <= 0 ? focusable.length - 1 : activeIndex - 1
+    else nextIndex = activeIndex < 0 || activeIndex === focusable.length - 1 ? 0 : activeIndex + 1
+    event.preventDefault()
+    focusable[nextIndex].focus()
   }
 
   return { dialogRef, handleKeyDown }
@@ -771,10 +768,10 @@ function useDialogFocus<T extends HTMLElement>(onClose?: () => void) {
 function TermsModal({ onClose }: { onClose: () => void }) {
   const { dialogRef, handleKeyDown } = useDialogFocus<HTMLDivElement>(onClose)
 
-  return (
+  return createPortal((
     <div ref={dialogRef} tabIndex={-1} className="placement-overlay" role="dialog" aria-modal="true" aria-labelledby="terms-dialog-title" onKeyDown={handleKeyDown} onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="placement-card">
-        <div className="p-6 lg:p-7">
+      <div className="placement-card terms-dialog-card">
+        <div className="terms-dialog-content p-6 lg:p-7">
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-[11px] font-extrabold tracking-[0.18em] uppercase text-[#0C7E71]">Documento legal</p>
@@ -813,7 +810,7 @@ function TermsModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
-  )
+  ), document.body)
 }
 
 // ===================== R15 — COMPONENTES INMERSIVOS =====================
@@ -1033,7 +1030,7 @@ function PlacementOverlay({ onDone }: { onDone: () => void }) {
     }, 650)
   }
 
-  return (
+  return createPortal((
     <div ref={dialogRef} tabIndex={-1} className="placement-overlay" role="dialog" aria-modal="true" aria-label="Test de colocación" onKeyDown={handleKeyDown}>
       <div className="placement-card p-7">
         {error && (
@@ -1084,7 +1081,7 @@ function PlacementOverlay({ onDone }: { onDone: () => void }) {
         )}
       </div>
     </div>
-  )
+  ), document.body)
 }
 
 // R15 — REPASO DEL DÍA: cola SRS con auto-calificación (SM-2-lite)
@@ -1714,7 +1711,7 @@ function CertificateOverlay({ user, mod, onClose }: {
     document.body.setAttribute('data-cert-open', '1')
     return () => { document.body.removeAttribute('data-cert-open') }
   }, [])
-  return (
+  return createPortal((
     <div ref={dialogRef} tabIndex={-1} className="cert-overlay" role="dialog" aria-modal="true" aria-labelledby="certificate-dialog-title" onKeyDown={handleKeyDown} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="cert-sheet">
         <div className="cert-frame">
@@ -1750,7 +1747,7 @@ function CertificateOverlay({ user, mod, onClose }: {
         </button>
       </div>
     </div>
-  )
+  ), document.body)
 }
 
 function PathScene({ variant, overworldNodes, moduleInfo, allModulesStatus, doneCount = 0, totalCount = 0, isCurrentCompleted = false, focusId, onBack, onOpenCert, onNodeSelect, onSelectModule, hud }: {
@@ -2986,8 +2983,8 @@ function OnboardingTour({ onClose, onNavigate }: { onClose: () => void; onNaviga
   }
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-carbon/60 backdrop-blur-sm p-4">
-      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="onboarding-dialog-title" onKeyDown={handleKeyDown} className="relative bg-papel rounded-3xl shadow-2xl max-w-md w-full overflow-hidden onboarding-card">
+    <div className="fixed inset-0 z-[400] flex items-center justify-center overflow-y-auto bg-carbon/60 backdrop-blur-sm p-4">
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="onboarding-dialog-title" onKeyDown={handleKeyDown} className="relative max-h-[calc(100dvh-2rem)] overflow-y-auto bg-papel rounded-3xl shadow-2xl max-w-md w-full onboarding-card">
         {/* Decorative top bar */}
         <div className="h-1.5 bg-gradient-to-r from-coral via-mostaza to-salvia" />
 

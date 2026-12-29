@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Lexend } from "next/font/google";
+import "@fontsource-variable/material-symbols-outlined";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner"; // R24: sonner — todo el código de la app llama toast() de sonner; el Toaster de Radix dejaba cada notificación en no-op silencioso
 
@@ -41,13 +42,6 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" suppressHydrationWarning>
-      <head>
-        {/* Material Symbols Outlined (iconography) */}
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap"
-        />
-      </head>
       <body
         className={`${lexend.variable} antialiased bg-background text-foreground`}
         style={{ fontFamily: "'Lexend', sans-serif" }}

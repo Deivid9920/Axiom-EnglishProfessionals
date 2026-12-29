@@ -7,6 +7,7 @@
 // Equipo $1,490/mes (hasta 10 usuarios) · Enterprise desde $5,900/mes con «Hablar con ventas».
 
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { MS, Loader2 } from '@/components/icons'
 import EntitlementsPanel from '@/components/entitlements-panel'
@@ -111,10 +112,10 @@ function SalesModal({ onClose }: { onClose: () => void }) {
     } catch { toast.error('Error de red') } finally { setSending(false) }
   }
 
-  return (
+  return createPortal((
     <div className="lead-overlay" onClick={onClose}>
       <div className="lead-modal" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
+        <div className="lead-modal-header flex items-center justify-between">
           <h3 className="font-bold text-[#2D2A26] text-base flex items-center gap-2"><MS name="corporate_fare" className="!text-[20px] text-[#7FCBC2]" /> Hablar con ventas</h3>
           <button onClick={onClose} className="r20-icon-btn" aria-label="Cerrar"><MS name="close" className="!text-[18px]" /></button>
         </div>
@@ -138,7 +139,7 @@ function SalesModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
-  )
+  ), document.body)
 }
 
 function CompareValue({ v }: { v: string | boolean }) {

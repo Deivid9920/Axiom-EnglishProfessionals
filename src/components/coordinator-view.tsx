@@ -271,7 +271,7 @@ function GroupCard({ group, institutions, onChanged }: {
   }
 
   return (
-    <div className="axiom-card p-5">
+    <div className="axiom-card min-w-0 p-5">
       <div className="flex items-start justify-between gap-3 mb-4">
         <div className="min-w-0">
           <h3 className="font-bold text-[#2D2A26] text-base tracking-tight flex items-center gap-2 flex-wrap">

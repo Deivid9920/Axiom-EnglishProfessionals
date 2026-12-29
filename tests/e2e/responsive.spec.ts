@@ -45,10 +45,6 @@ async function withViewportPage(
   await page.emulateMedia({ reducedMotion: 'reduce' })
   page.setDefaultTimeout(15000)
   page.setDefaultNavigationTimeout(60000)
-  await page.route('**/*', async route => {
-    if (route.request().resourceType() === 'font') await route.abort()
-    else await route.continue()
-  })
   await run(page)
 }
 
@@ -64,6 +60,9 @@ async function login(page: Page, email: string) {
   await page.locator('#password').fill(DEMO_PASSWORD)
   await page.getByRole('button', { name: 'Ingresar' }).click()
   await expect(page.getByText('Tu ruta México → York')).toBeVisible({ timeout: 30000 })
+  if ((await page.evaluate(() => window.innerWidth)) <= 767) {
+    await expect(page.locator('.mascota')).toBeHidden()
+  }
 }
 
 async function navigateTo(page: Page, viewport: ViewportCase, label: string) {
@@ -144,6 +143,12 @@ async function expectWithinViewport(page: Page, locator: ReturnType<Page['locato
 }
 
 async function capture(page: Page, testInfo: TestInfo, fileName: string) {
+  const iconFontLoaded = await page.evaluate(async () => {
+    const loadedFaces = await document.fonts.load('20px "Material Symbols Outlined Variable"', 'home')
+    await document.fonts.ready
+    return loadedFaces.some(face => face.status === 'loaded')
+  })
+  expect(iconFontLoaded, 'La fuente Material Symbols debe estar cargada antes de capturar').toBe(true)
   await page.screenshot({
     path: testInfo.outputPath(fileName),
     animations: 'disabled',
@@ -158,8 +163,60 @@ async function openAndCheckTermsDialog(page: Page, viewport: ViewportCase) {
 
   const dialog = page.getByRole('dialog', { name: 'Términos y condiciones' })
   await expectWithinViewport(page, dialog, viewport)
-  await expectWithinViewport(page, dialog.getByRole('button', { name: 'Entendido, cerrar' }), viewport)
+  const closeButton = dialog.getByRole('button', { name: 'Cerrar', exact: true })
+  await expectWithinViewport(page, closeButton, viewport)
   await expectNoHorizontalOverflow(page)
+  const layerCheck = await dialog.evaluate((element, close) => {
+    const dialogRect = element.getBoundingClientRect()
+    const closeRect = close.getBoundingClientRect()
+    const bars = Array.from(document.querySelectorAll('.axiom-topbar, .sidebar-axiom, .mobile-nav'))
+      .map(bar => Number.parseInt(getComputedStyle(bar).zIndex, 10))
+      .filter(Number.isFinite)
+    const hit = document.elementFromPoint(closeRect.left + closeRect.width / 2, closeRect.top + closeRect.height / 2)
+    return {
+      bounds: {
+        left: dialogRect.left,
+        top: dialogRect.top,
+        right: dialogRect.right,
+        bottom: dialogRect.bottom,
+      },
+      dialogZ: Number.parseInt(getComputedStyle(element).zIndex, 10),
+      highestBarZ: Math.max(0, ...bars),
+      closeHit: hit === close || close.contains(hit),
+      barsReceivePointer: Array.from(document.querySelectorAll('.axiom-topbar, .sidebar-axiom, .mobile-nav'))
+        .filter(bar => {
+          const rect = bar.getBoundingClientRect()
+          return rect.width > 0 && rect.height > 0
+        })
+        .map(bar => {
+          const rect = bar.getBoundingClientRect()
+          const x = Math.min(Math.max(rect.left + 2, 0), window.innerWidth - 1)
+          const y = Math.min(Math.max(rect.top + 2, 0), window.innerHeight - 1)
+          const hitTarget = document.elementFromPoint(x, y)
+          return {
+            bar: bar.className.toString(),
+            interceptedByDialog: hitTarget === element || element.contains(hitTarget),
+          }
+        }),
+    }
+  }, await closeButton.elementHandle())
+  expect(layerCheck.bounds.left).toBeLessThanOrEqual(0)
+  expect(layerCheck.bounds.top).toBeLessThanOrEqual(0)
+  expect(layerCheck.bounds.right).toBeGreaterThanOrEqual(viewport.width)
+  expect(layerCheck.bounds.bottom).toBeGreaterThanOrEqual(viewport.height)
+  expect(layerCheck.dialogZ).toBeGreaterThan(layerCheck.highestBarZ)
+  expect(layerCheck.closeHit, 'Las barras no deben cubrir el botón de cerrar').toBe(true)
+  expect(layerCheck.barsReceivePointer, 'La capa del diálogo debe cubrir las barras visibles').not.toContainEqual(
+    expect.objectContaining({ interceptedByDialog: false }),
+  )
+
+  const termsBody = dialog.locator('.terms-body')
+  await termsBody.evaluate(element => { element.scrollTop = element.scrollHeight })
+  await expect(closeButton).toBeVisible()
+  const closeAfterScroll = await closeButton.boundingBox()
+  expect(closeAfterScroll?.y).toBeGreaterThanOrEqual(0)
+  expect((closeAfterScroll?.y ?? Infinity) + (closeAfterScroll?.height ?? 0)).toBeLessThanOrEqual(viewport.height + 1)
+  await termsBody.evaluate(element => { element.scrollTop = 0 })
   return dialog
 }
 
@@ -212,8 +269,9 @@ test.describe('responsive: pantallas por rol', () => {
         await expect(page.getByText('Tus Métricas').first()).toBeVisible()
         await expectNoHorizontalOverflow(page)
 
-        const dialog = await openAndCheckTermsDialog(page, viewport)
         await capture(page, testInfo, `alumno-${viewport.name}.png`)
+        const dialog = await openAndCheckTermsDialog(page, viewport)
+        await capture(page, testInfo, `terminos-alumno-${viewport.name}.png`)
         await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
         await expect(dialog).toHaveCount(0)
       })
@@ -229,8 +287,9 @@ test.describe('responsive: pantallas por rol', () => {
         await expect(page.getByRole('button', { name: 'Agregar miembro' })).toHaveCount(0)
         await expectNoHorizontalOverflow(page)
 
-        const dialog = await openAndCheckTermsDialog(page, viewport)
         await capture(page, testInfo, `maestro-${viewport.name}.png`)
+        const dialog = await openAndCheckTermsDialog(page, viewport)
+        await capture(page, testInfo, `terminos-maestro-${viewport.name}.png`)
         await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
         await expect(dialog).toHaveCount(0)
       })
@@ -265,8 +324,9 @@ test.describe('responsive: pantallas por rol', () => {
         await expect(group).toContainText('Diego Alumno')
         await expectNoHorizontalOverflow(page)
 
-        const dialog = await openAndCheckTermsDialog(page, viewport)
         await capture(page, testInfo, `coordinacion-${viewport.name}.png`)
+        const dialog = await openAndCheckTermsDialog(page, viewport)
+        await capture(page, testInfo, `terminos-coordinacion-${viewport.name}.png`)
         await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
         await expect(dialog).toHaveCount(0)
       })
@@ -290,6 +350,11 @@ test.describe('responsive: pantallas por rol', () => {
           const table = page.locator('.r34-audit-table')
           await expect(table).toBeVisible()
           await expect(table.locator('tbody tr')).not.toHaveCount(0)
+          const detailHeader = table.getByRole('columnheader', { name: 'Detalle' })
+          await expect(detailHeader).toBeVisible()
+          const detailRow = table.locator('tbody tr').filter({ hasText: 'responsive_test' })
+          const detailCell = detailRow.locator('td').nth(3)
+          await expect(detailCell).toContainText('modo: responsive_test')
           const wrapper = table.locator('xpath=..')
           const tableLayout = await wrapper.evaluate(element => ({
             overflowX: getComputedStyle(element).overflowX,
@@ -300,14 +365,26 @@ test.describe('responsive: pantallas por rol', () => {
           if (tableLayout.scrollWidth > tableLayout.clientWidth) {
             await wrapper.evaluate(element => { element.scrollLeft = element.scrollWidth })
             expect(await wrapper.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
-            await wrapper.evaluate(element => { element.scrollLeft = 0 })
           }
+          const wrapperBox = await wrapper.boundingBox()
+          const detailHeaderBox = await detailHeader.boundingBox()
+          await detailCell.scrollIntoViewIfNeeded()
+          const detailCellBox = await detailCell.boundingBox()
+          expect(wrapperBox).not.toBeNull()
+          expect(detailHeaderBox).not.toBeNull()
+          expect(detailCellBox).not.toBeNull()
+          expect(detailHeaderBox!.x).toBeGreaterThanOrEqual(wrapperBox!.x - 1)
+          expect(detailHeaderBox!.x + detailHeaderBox!.width).toBeLessThanOrEqual(wrapperBox!.x + wrapperBox!.width + 1)
+          expect(detailCellBox!.x).toBeGreaterThanOrEqual(wrapperBox!.x - 1)
+          expect(detailCellBox!.x + detailCellBox!.width).toBeLessThanOrEqual(wrapperBox!.x + wrapperBox!.width + 1)
+          await expectWithinViewport(page, detailCell, viewport)
           await expectWithinViewport(page, actionFilter, viewport)
           await expectNoHorizontalOverflow(page)
           await capture(page, testInfo, `administracion-tabla-${viewport.name}.png`)
 
-          const dialog = await openAndCheckTermsDialog(page, viewport)
           await capture(page, testInfo, `administracion-${viewport.name}.png`)
+          const dialog = await openAndCheckTermsDialog(page, viewport)
+          await capture(page, testInfo, `terminos-administracion-${viewport.name}.png`)
           await dialog.getByRole('button', { name: 'Entendido, cerrar' }).click()
           await expect(dialog).toHaveCount(0)
         })

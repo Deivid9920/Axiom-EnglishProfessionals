@@ -6,6 +6,10 @@ import { prismaE2E } from './e2e-database'
 const DEMO_PASSWORD = 'axiom12345'
 
 async function login(page: Page, email: string, ip: string) {
+  const user = await prismaE2E.user.findUnique({ where: { email }, select: { id: true } })
+  if (!user) throw new Error(`Falta el usuario E2E ${email}`)
+  await prismaE2E.userProfile.update({ where: { userId: user.id }, data: { placedAt: new Date() } })
+
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': ip })
   await page.addInitScript(() => {
     window.localStorage.setItem('axiom-onboarding-done', 'true')
@@ -53,6 +57,7 @@ async function createCoordinatorAccount() {
           cefrCurrent: 'A1',
           onboardingCompleted: true,
           onboardedAt: new Date(),
+          placedAt: new Date(),
         },
       },
     },

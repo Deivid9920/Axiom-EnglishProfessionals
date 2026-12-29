@@ -7,6 +7,7 @@
 // y persiste resultados en /api/premium/drafts.
 
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { MS, Loader2 } from '@/components/icons'
 import { Textarea } from '@/components/ui/textarea'
@@ -223,10 +224,10 @@ function LibraryDrawer({ open, onClose, kind, reloadKey }: { open: boolean; onCl
 
   if (!open) return null
   const rubric: Rubric | null = detail?.rubricJson ? (() => { try { return JSON.parse(detail.rubricJson) } catch { return null } })() : null
-  return (
+  return createPortal((
     <div className="lib-overlay" onClick={onClose}>
       <aside className="lib-drawer" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
+        <div className="lib-drawer-header flex items-center justify-between">
           <h3 className="font-bold text-[#2D2A26] flex items-center gap-2"><MS name="library_books" className="!text-[18px] text-[#14A085]" /> Biblioteca</h3>
           <button onClick={onClose} className="r20-icon-btn" aria-label="Cerrar biblioteca"><MS name="close" className="!text-[18px]" /></button>
         </div>
@@ -267,7 +268,7 @@ function LibraryDrawer({ open, onClose, kind, reloadKey }: { open: boolean; onCl
         )}
       </aside>
     </div>
-  )
+  ), document.body)
 }
 
 // Vista bloqueada (plan sin premium) — adaptada del lock anterior
