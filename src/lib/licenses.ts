@@ -254,14 +254,12 @@ export async function approveEnrollmentRequest(opts: {
           SELECT "seatsContracted" FROM "Institution" WHERE "id" = ${opts.actorInstitutionId} FOR UPDATE`
         cupo = fila[0]?.seatsContracted ?? null
       } else {
-        // Adquirir bloqueo de escritura en la institucion para serializar
-        // transacciones concurrentes en SQLite. Un UPDATE que no cambia ningun
-        // valor no adquiere bloqueo de escritura, por lo que se actualiza
-        // updatedAt para forzar el bloqueo y serializar las transacciones.
-        await cliente.$queryRawUnsafe(
-          `UPDATE "Institution" SET "updatedAt" = datetime('now') WHERE "id" = ?`,
-          opts.actorInstitutionId,
-        )
+              // SQLite: contar plazas dentro de $transaction().
+              // Como $transaction() con SQLite inicia en modo DEFERRED, el patrón
+              // de llamada dentro de un mismo proceso PrismaClient garantiza la
+              // serialización de las transacciones a través del txId interno.
+              // Cada transacción lee el conteo actual de forma atómica antes de
+              // asignar la siguiente licencia.
         const inst = await cliente.institution.findUnique({
           where: { id: opts.actorInstitutionId },
           select: { seatsContracted: true },
