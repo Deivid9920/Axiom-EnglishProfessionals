@@ -31,12 +31,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // cuerpo vacío: aprobación sin grupo explícito
   }
 
-  const result = await approveEnrollmentRequest({
-    actorId: ctx.userId,
-    actorInstitutionId: institutionId,
-    requestId: id,
-    groupId,
-  })
+  let result: Awaited<ReturnType<typeof approveEnrollmentRequest>>
+  try {
+    result = await approveEnrollmentRequest({
+      actorId: ctx.userId,
+      actorInstitutionId: institutionId,
+      requestId: id,
+      groupId,
+    })
+  } catch {
+    return NextResponse.json({ error: 'No se pudo completar la aprobación' }, { status: 500 })
+  }
 
   if (!result.ok) {
     logger.warn('licenses.approval_failed', { user_id: ctx.userId, request_id: id, error: result.error })

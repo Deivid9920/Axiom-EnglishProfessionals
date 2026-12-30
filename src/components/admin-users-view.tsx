@@ -125,7 +125,7 @@ export default function AdminUsersView({ actorRoles }: { actorRoles: string[] })
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-lg font-bold text-[#2D2A26] flex items-center gap-2">
-            <MS name="manage_accounts" className="!text-[20px] text-[#14A085]" /> Usuarios y roles
+            <MS name="manage_accounts" className="!text-[20px] text-[#0A6B60]" /> Usuarios y roles
           </h3>
           <p className="text-xs text-[var(--color-muted-navy)] mt-0.5">
             Da de alta alumnos, maestros y coordinadores con su rol, y revisa el rol vigente de cada cuenta.
@@ -139,7 +139,7 @@ export default function AdminUsersView({ actorRoles }: { actorRoles: string[] })
       {canCreate && (
         <div className="bg-white rounded-2xl border border-[var(--color-border-soft)] p-5 space-y-3">
           <div className="font-bold text-[#2D2A26] text-sm flex items-center gap-2">
-            <MS name="person_add" className="!text-[18px] text-[#14A085]" /> Nueva cuenta
+            <MS name="person_add" className="!text-[18px] text-[#0A6B60]" /> Nueva cuenta
           </div>
           <div className="grid md:grid-cols-2 gap-3">
             <label className="block">
@@ -208,10 +208,10 @@ export default function AdminUsersView({ actorRoles }: { actorRoles: string[] })
 
       <div className="bg-white rounded-2xl border border-[var(--color-border-soft)] p-5">
         <div className="font-bold text-[#2D2A26] text-sm mb-3 flex items-center gap-2">
-          <MS name="groups" className="!text-[18px] text-[#6B8E6A]" /> Cuentas registradas
+          <MS name="groups" className="!text-[18px] text-[#4E6B4D]" /> Cuentas registradas
         </div>
         {loading ? (
-          <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-[#14A085]" /></div>
+          <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-[#0A6B60]" /></div>
         ) : (users || []).length === 0 ? (
           <p className="text-xs text-[var(--color-muted-navy)] py-6 text-center">Sin usuarios registrados.</p>
         ) : (

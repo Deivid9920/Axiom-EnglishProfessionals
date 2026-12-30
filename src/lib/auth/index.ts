@@ -5,6 +5,7 @@ import argon2 from 'argon2'
 import { SignJWT, jwtVerify } from 'jose'
 import { db } from '@/lib/db'
 import { logger, audit } from '@/lib/observability'
+import { getSafeErrorCode } from '@/lib/observability-sanitizer'
 import { ROLES, ROLE_PERMISSIONS, type Role, type Permission } from '@/lib/types'
 
 let cachedSecret: Uint8Array | null = null
@@ -57,9 +58,13 @@ export async function hashPassword(password: string): Promise<string> {
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
   try {
     return await argon2.verify(hash, password)
-  } catch (err) {
-    logger.warn('argon2 verify failed', { err: String(err) })
-    return false
+  } catch (error) {
+    logger.error(
+      'auth.password_verification_failed',
+      { error_code: getSafeErrorCode(error) },
+      error instanceof Error ? error : undefined,
+    )
+    throw error
   }
 }
 
@@ -273,7 +278,7 @@ export async function requirePermission(
       resourceType: 'permission',
       resourceId: permission,
       requestId: ctx.requestId,
-    })
+    }, db, { strict: true })
     return { ok: false, status: 403, message: 'Permiso denegado' }
   }
   return { ok: true, ctx }
@@ -402,14 +407,9 @@ export async function authenticate(opts: {
 
   if (!user || !valid) {
     if (!user) {
-      let userCount = -1
-      try {
-        userCount = await db.user.count()
-      } catch {
-        userCount = -1
-      }
+      const userCount = await db.user.count()
       if (userCount === 0) {
-        await audit('login.failed', { metadata: { reason: 'db_not_seeded' } })
+        await audit('login.failed', { metadata: { reason: 'db_not_seeded' } }, db, { strict: true })
         return {
           ok: false,
           dbIssue: true,
@@ -420,7 +420,7 @@ export async function authenticate(opts: {
     await audit('login.failed', {
       userId: user?.id,
       metadata: { reason: user ? 'bad_password' : 'user_not_found' }
-    })
+    }, db, { strict: true })
     return { ok: false, error: 'Credenciales inválidas' }
   }
 
@@ -438,7 +438,7 @@ export async function authenticate(opts: {
     userId: user.id,
     ipAddress: opts.ipAddress,
     userAgent: opts.userAgent,
-  })
+  }, db, { strict: true })
 
   return {
     ok: true,
@@ -458,5 +458,5 @@ export async function logout(authCtx: AuthContext) {
     data: { revokedAt: new Date() },
   })
   await clearAuthCookies()
-  await audit('logout', { userId: authCtx.userId, requestId: authCtx.requestId })
+  await audit('logout', { userId: authCtx.userId, requestId: authCtx.requestId }, db, { strict: true })
 }

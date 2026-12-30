@@ -1,8 +1,10 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
+import { Prisma } from '@prisma/client'
 import { prisma } from '../setup'
 import { hashPassword } from '@/lib/auth'
 import { createGroup, addMember, bulkAddMembers } from '@/lib/coordinator'
 import { decideLeaveByTeacher, createLeaveRequest, approveEnrollmentRequest, isDomainRejection } from '@/lib/licenses'
+import { logger } from '@/lib/observability'
 
 /**
  * Fase 9 (regresion) — Acceso horizontal detectado en la auditoria independiente.
@@ -11,7 +13,7 @@ import { decideLeaveByTeacher, createLeaveRequest, approveEnrollmentRequest, isD
  *   1. createGroup acepta solo la institucion del actor.
  *   2. addMember / bulkAddMembers rechazan cuentas de otra institucion.
  *   3. decideLeaveByTeacher exige ser docente del grupo y misma institucion.
- *   4. un fallo transitorio en la aprobacion no cancela una matricula legitima.
+ *   4. los rechazos de dominio cancelan una solicitud sin efectos parciales.
  */
 
 const id = (p: string) => `f9r-${p}-${Math.random().toString(36).slice(2, 10)}`
@@ -52,6 +54,16 @@ async function creaMaestro(nombre: string, institutionId: string) {
   const rol = await prisma.role.findUnique({ where: { name: 'MAESTRO' } })
   if (rol) await prisma.userRole.create({ data: { userId: user.id, roleId: rol.id } })
   return user
+}
+
+async function creaSolicitudPendiente(prefijo: string, seatsContracted = 1) {
+  const inst = await creaInstitucion(`F9R ${prefijo}`, seatsContracted)
+  const coordinador = await creaUsuario(`coord-${id(prefijo)}`, inst.id, 'COORDINADOR')
+  const alumno = await creaUsuario(`alumno-${id(prefijo)}`, inst.id)
+  const solicitud = await prisma.enrollmentRequest.create({
+    data: { institutionId: inst.id, studentId: alumno.id, status: 'pending' },
+  })
+  return { inst, coordinador, alumno, solicitud }
 }
 
 describe('Regresion de acceso horizontal (auditoria independiente)', () => {
@@ -165,10 +177,7 @@ describe('Regresion de acceso horizontal (auditoria independiente)', () => {
     expect(propio.ok).toBe(true)
   })
 
-  test('4. un fallo transitorio no cancela una matricula pendiente', async () => {
-    // Contrato verificable sin mockear el motor: la clasificacion del error decide
-    // si la solicitud se cancela. Un fallo transitorio del motor no es un rechazo
-    // de dominio, por lo que la solicitud sobrevive y puede reintentarse.
+  test('4. solo los rechazos conocidos de dominio cancelan una matricula pendiente', async () => {
     expect(isDomainRejection('NO_SEATS')).toBe(true)
     expect(isDomainRejection('ALREADY_LICENSED')).toBe(true)
     expect(isDomainRejection('GROUP_FOREIGN')).toBe(true)
@@ -201,4 +210,98 @@ describe('Regresion de acceso horizontal (auditoria independiente)', () => {
     expect(despues?.status).toBe('rejected')
     expect(despues?.decisionNote).toBe('Sin plazas disponibles')
   }, 20000)
+
+  test('5. un timeout de la transaccion se propaga y no deja cambios parciales', async () => {
+    const { inst, coordinador, solicitud } = await creaSolicitudPendiente('timeout')
+    const timeout = Object.assign(new Error('Transaction timed out'), { code: 'P2028' })
+    const transaction = prisma.$transaction.bind(prisma)
+    const clienteConTimeout = new Proxy(prisma, {
+      get(target, property, receiver) {
+        if (property === '$transaction') {
+          return (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+            transaction(async tx => {
+              await callback(tx)
+              throw timeout
+            })
+        }
+        return Reflect.get(target, property, receiver)
+      },
+    })
+
+    await expect(approveEnrollmentRequest({
+      actorId: coordinador.id,
+      actorInstitutionId: inst.id,
+      requestId: solicitud.id,
+      cliente: clienteConTimeout,
+      motor: 'sqlite',
+    })).rejects.toBe(timeout)
+
+    const solicitudDespues = await prisma.enrollmentRequest.findUniqueOrThrow({
+      where: { id: solicitud.id },
+    })
+    const licencias = await prisma.studentLicense.count({
+      where: { institutionId: inst.id, studentId: solicitud.studentId, status: 'assigned' },
+    })
+    expect(solicitudDespues.status).toBe('pending')
+    expect(licencias).toBe(0)
+  })
+
+  test('6. un fallo de auditoria posterior al commit no revierte ni oculta la aprobacion', async () => {
+    const { inst, coordinador, alumno, solicitud } = await creaSolicitudPendiente('audit')
+    const auditWrite = vi.spyOn(prisma.auditLog, 'create')
+      .mockRejectedValueOnce(new Error('audit storage unavailable'))
+
+    let result: Awaited<ReturnType<typeof approveEnrollmentRequest>> | undefined
+    try {
+      result = await approveEnrollmentRequest({
+        actorId: coordinador.id,
+        actorInstitutionId: inst.id,
+        requestId: solicitud.id,
+        cliente: prisma,
+        motor: 'sqlite',
+      })
+    } finally {
+      auditWrite.mockRestore()
+    }
+
+    expect(result?.ok).toBe(true)
+    const solicitudDespues = await prisma.enrollmentRequest.findUniqueOrThrow({
+      where: { id: solicitud.id },
+    })
+    const licencias = await prisma.studentLicense.count({
+      where: { institutionId: inst.id, studentId: alumno.id, status: 'assigned' },
+    })
+    expect(solicitudDespues.status).toBe('approved')
+    expect(licencias).toBe(1)
+  })
+
+  test('7. un fallo del log posterior al commit conserva la aprobacion', async () => {
+    const { inst, coordinador, alumno, solicitud } = await creaSolicitudPendiente('log')
+    const approvalLog = vi.spyOn(logger, 'info').mockImplementationOnce(() => {
+      throw new Error('log sink unavailable')
+    })
+
+    let result: Awaited<ReturnType<typeof approveEnrollmentRequest>> | undefined
+    try {
+      result = await approveEnrollmentRequest({
+        actorId: coordinador.id,
+        actorInstitutionId: inst.id,
+        requestId: solicitud.id,
+        cliente: prisma,
+        motor: 'sqlite',
+      })
+    } finally {
+      approvalLog.mockRestore()
+    }
+
+    expect(result?.ok).toBe(true)
+    const solicitudDespues = await prisma.enrollmentRequest.findUniqueOrThrow({
+      where: { id: solicitud.id },
+    })
+    const licencias = await prisma.studentLicense.count({
+      where: { institutionId: inst.id, studentId: alumno.id, status: 'assigned' },
+    })
+    expect(solicitudDespues.status).toBe('approved')
+    expect(licencias).toBe(1)
+  })
 })

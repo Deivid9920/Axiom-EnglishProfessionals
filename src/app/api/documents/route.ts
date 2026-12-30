@@ -6,6 +6,7 @@ import { checkFeatureAccess } from '@/lib/billing'
 import { indexChunk, getVectorStore } from '@/lib/rag/vector-store'
 import { chunkText } from '@/lib/rag/retrieval'
 import { logger, audit } from '@/lib/observability'
+import { getSafeErrorCode } from '@/lib/observability-sanitizer'
 import { events } from '@/lib/events'
 import crypto from 'crypto'
 import path from 'path'
@@ -235,7 +236,16 @@ export async function DELETE(req: NextRequest) {
   // Delete file
   try {
     await fs.unlink(doc.storagePath)
-  } catch {}
+  } catch (error) {
+    if (getSafeErrorCode(error) !== 'ENOENT') {
+      logger.error(
+        'documents.file_delete_failed',
+        { document_id: doc.id, request_id: ctx.requestId },
+        error instanceof Error ? error : undefined,
+      )
+      return NextResponse.json({ error: 'Error eliminando el archivo del documento' }, { status: 500 })
+    }
+  }
 
   // Delete DB records (cascades to chunks)
   await db.userDocument.delete({ where: { id: doc.id } })

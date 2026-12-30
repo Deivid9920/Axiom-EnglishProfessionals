@@ -344,15 +344,13 @@ describe('Servicio real de membresias sobre PostgreSQL', () => {
 
     const clienteConFallo = envolver(pg)
 
-    const resultado = await servicio!.approveEnrollmentRequest({
+    await expect(servicio!.approveEnrollmentRequest({
       actorId: aprobadorId,
       actorInstitutionId: institutionId,
       requestId: solicitudIds[0],
       cliente: clienteConFallo,
       motor: 'postgres',
-    })
-
-    expect(resultado.ok).toBe(false)
+    })).rejects.toThrow(FALLO)
 
     // Ni licencia, ni membresia institucional, ni congelacion parcial.
     const licencias = await pg.studentLicense.count({

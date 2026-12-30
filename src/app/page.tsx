@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback, Fragment, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useCallback, Fragment, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,6 +25,7 @@ import {
 import { COURSE_MODULES, getModule, BLOCK_LABELS, type CourseModule } from '@/lib/books/modules'
 import { scenePhaseForDate, sceneVariantFor } from '@/lib/world/scene'
 import { motion, AnimatePresence } from 'framer-motion'
+import { ArrowLeft, ArrowRight, ClipboardCheck, Download, Eye, EyeOff, Moon, PanelLeft, Play, Sun } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import PremiumStudio from '@/components/premium-studio'
 import PlansView from '@/components/plans-view'
@@ -100,9 +101,9 @@ const PASTEL = {
 
 // Axiom logo — letter "A" with animated draw-in lines + pulsing vertex nodes
 function AxiomLogo({ size = 32, light = false }: { size?: number; light?: boolean }) {
-  const stroke = light ? 'rgba(255, 251, 245, 0.55)' : '#2D2A26'
-  const fillMain = light ? '#FAF3E7' : '#2D2A26'
-  const fillDim = light ? 'rgba(255, 251, 245, 0.6)' : 'rgba(45, 42, 38, 0.45)'
+  const stroke = light ? 'rgba(255, 251, 245, 0.55)' : 'var(--color-carbon)'
+  const fillMain = light ? '#FAF3E7' : 'var(--color-carbon)'
+  const fillDim = light ? 'rgba(255, 251, 245, 0.6)' : 'color-mix(in srgb, var(--color-carbon) 45%, transparent)'
   return (
     <svg className="logo-svg" width={size} height={size} viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       {/* Left diagonal of the A */}
@@ -246,7 +247,8 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
                 key={i}
                 onClick={() => setMsgIdx(i)}
                 aria-label={`Ver mensaje ${i + 1}`}
-                className={`h-1.5 rounded-full transition-all duration-300 ${i === msgIdx ? 'w-8 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'}`}
+                aria-pressed={i === msgIdx}
+                className={`auth-message-indicator h-1.5 rounded-full transition-all duration-300 ${i === msgIdx ? 'w-8 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'}`}
               />
             ))}
           </div>
@@ -282,16 +284,16 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
                 </div>
               )}
               {mode === 'register' && (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                   <div className="space-y-2">
-                    <label htmlFor="controlNumber" className="block text-sm font-semibold text-carbon ml-1">Núm. de control <span className="text-grafito font-normal">(opcional)</span></label>
+                    <label htmlFor="controlNumber" className="block text-sm font-semibold text-carbon ml-1 lg:min-h-[2.5rem]">Núm. de control <span className="text-grafito font-normal">(opcional)</span></label>
                     <div className="relative">
                       <MS name="badge" className="absolute left-4 top-1/2 -translate-y-1/2 text-grafito pointer-events-none" />
                       <Input id="controlNumber" value={controlNumber} onChange={e => setControlNumber(e.target.value)} placeholder="A01234567" maxLength={20} className="w-full pl-12 pr-3 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm h-12" />
                     </div>
                   </div>
                   <div className="space-y-2">
-                    <label htmlFor="instCode" className="block text-sm font-semibold text-carbon ml-1">Código de institución <span className="text-grafito font-normal">(opcional)</span></label>
+                    <label htmlFor="instCode" className="block text-sm font-semibold text-carbon ml-1 lg:min-h-[2.5rem]">Código de institución <span className="text-grafito font-normal">(opcional)</span></label>
                     <div className="relative">
                       <MS name="school" className="absolute left-4 top-1/2 -translate-y-1/2 text-grafito pointer-events-none" />
                       <Input id="instCode" value={instCode} onChange={e => setInstCode(e.target.value)} placeholder="AX-INST-XXXXXX" maxLength={32} className="w-full pl-12 pr-3 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm h-12 uppercase" />
@@ -307,7 +309,7 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
                 <label htmlFor="email" className="block text-sm font-semibold text-carbon ml-1">Correo</label>
                 <div className="relative">
                   <MS name="mail" className="absolute left-4 top-1/2 -translate-y-1/2 text-grafito pointer-events-none" />
-                  <Input id="email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="nombre@empresa.mx" autoComplete="email" className="w-full pl-12 pr-4 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm h-12" />
+                  <Input id="email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="nombre@empresa.mx" autoComplete="email" className="w-full pl-12 pr-4 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm md:text-[13px] lg:text-sm h-12" />
                 </div>
               </div>
               <div className="space-y-2">
@@ -315,7 +317,9 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
                 <div className="relative">
                   <MS name="lock" className="absolute left-4 top-1/2 -translate-y-1/2 text-grafito pointer-events-none" />
                   <Input id="password" type={showPass ? 'text' : 'password'} required value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} className="w-full pl-12 pr-12 py-4 bg-crema/60 border-[var(--color-border-soft)] rounded-2xl focus:ring-2 focus:ring-coral/30 focus:border-coral transition-all outline-none text-sm h-12" />
-                  <button type="button" onClick={() => setShowPass(!showPass)} aria-label="Mostrar contraseña" className="absolute right-4 top-1/2 -translate-y-1/2 text-grafito hover:text-coral transition-colors"><MS name={showPass ? 'visibility_off' : 'visibility'} /></button>
+                  <button type="button" onClick={() => setShowPass(!showPass)} aria-label={showPass ? 'Ocultar contraseña' : 'Mostrar contraseña'} className="absolute right-4 top-1/2 -translate-y-1/2 text-grafito hover:text-coral transition-colors">
+                    {showPass ? <EyeOff className="w-5 h-5" aria-hidden="true" /> : <Eye className="w-5 h-5" aria-hidden="true" />}
+                  </button>
                 </div>
               </div>
               <button type="submit" disabled={loading} className={`w-full py-4 btn-tactile font-semibold text-lg rounded-2xl transition-all flex items-center justify-center gap-2 mt-2 ${loading ? 'btn-loading' : ''}`}>
@@ -324,7 +328,7 @@ function AuthScreen({ onAuthed, skyPhase }: { onAuthed: (u: User) => void; skyPh
             </form>
             <p className="mt-8 text-center text-xs text-grafito">
               {mode === 'login' ? '¿Nuevo en Axiom?' : '¿Ya tienes cuenta?'}{' '}
-              <button onClick={() => setMode(mode === 'login' ? 'register' : 'login')} className="text-coral font-bold hover:text-terracota ml-1 underline decoration-coral/30 underline-offset-4 transition-colors">
+              <button onClick={() => setMode(mode === 'login' ? 'register' : 'login')} className="text-[#0C7E71] font-bold hover:text-[#0A6B60] ml-1 underline decoration-coral/30 underline-offset-4 transition-colors">
                 {mode === 'login' ? 'Crea una cuenta gratuita' : 'Inicia sesión'}
               </button>
             </p>
@@ -591,7 +595,9 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
             className="theme-toggle-axiom"
             aria-label={theme === 'light' ? 'Cambiar a modo noche' : 'Cambiar a modo día'}
           >
-            <MS name={theme === 'light' ? 'dark_mode' : 'light_mode'} className="!text-[22px] flex-shrink-0" />
+            {theme === 'light'
+              ? <Moon className="w-[22px] h-[22px] flex-shrink-0" aria-hidden="true" />
+              : <Sun className="w-[22px] h-[22px] flex-shrink-0" aria-hidden="true" />}
             <span className="sidebar-text theme-toggle-axiom-label">{theme === 'light' ? 'Modo noche' : 'Modo día'}</span>
           </button>
           {sidebarOpen && (
@@ -617,10 +623,10 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       <div className="app-main flex-1 min-w-0 transition-[margin] duration-300" style={{ marginLeft: sidebarOpen ? 244 : 76 }}>
         <header className="axiom-topbar no-print">
           <button onClick={() => setSidebarOpen(o => !o)} className="axiom-iconbtn" aria-label="Alternar menú lateral">
-            <MS name="view_sidebar" className="!text-[20px]" />
+            <PanelLeft className="w-5 h-5" aria-hidden="true" />
           </button>
-          <button onClick={goBack} disabled={!backStack.length} className="axiom-iconbtn" aria-label="Atrás"><MS name="arrow_back" className="!text-[19px]" /></button>
-          <button onClick={goForward} disabled={!fwdStack.length} className="axiom-iconbtn" aria-label="Adelante"><MS name="arrow_forward" className="!text-[19px]" /></button>
+          <button onClick={goBack} disabled={!backStack.length} className="axiom-iconbtn" aria-label="Atrás"><ArrowLeft className="w-[19px] h-[19px]" aria-hidden="true" /></button>
+          <button onClick={goForward} disabled={!fwdStack.length} className="axiom-iconbtn" aria-label="Adelante"><ArrowRight className="w-[19px] h-[19px]" aria-hidden="true" /></button>
           {!sidebarOpen && (
             <div className="flex items-center gap-2">
               <AxiomLogo size={24} />
@@ -628,10 +634,10 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
             </div>
           )}
           <span className="axiom-section">{SECTION[tab]}</span>
-          <div className="ml-auto flex items-center gap-5 no-print">
-            <span className="axiom-chip" title="Días de racha"><MS name="local_fire_department" className="!text-[18px]" style={{ color: '#E9A23B' } as any} />{chips.streak}</span>
-            <span className="axiom-chip" title="Sesiones esta semana"><MS name="target" className="!text-[18px]" style={{ color: '#14A085' } as any} />{chips.week}</span>
-            <span className="axiom-chip" title="Lecciones completadas"><MS name="eco" className="!text-[18px]" style={{ color: '#6B8E6A' } as any} />{chips.lessons}</span>
+          <div className="ml-auto hidden sm:flex items-center gap-5 no-print">
+            <span className="axiom-chip" title="Días de racha"><MS name="local_fire_department" className="!text-[18px]" style={{ color: '#8A5A00' } as any} />{chips.streak}</span>
+            <span className="axiom-chip" title="Sesiones esta semana"><MS name="target" className="!text-[18px]" style={{ color: '#0A6B60' } as any} />{chips.week}</span>
+            <span className="axiom-chip" title="Lecciones completadas"><MS name="eco" className="!text-[18px]" style={{ color: '#4E6B4D' } as any} />{chips.lessons}</span>
           </div>
         </header>
         <main className={tab === 'dashboard' && !lesson && !pathModule ? 'p-0 min-w-0' : 'p-6 lg:p-8 min-w-0'}>
@@ -663,7 +669,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <div className="axiom-ruler mt-10 no-print" />
                 <footer className="mt-4 mb-2 no-print">
                   <div className="footer-axiom">
-                    <p className="footer-alpha">Diseño en fase Alpha, contactenos para sugerencias y opiniones!!</p>
+                    <p className="footer-alpha">Diseño en fase Alpha, contáctenos para sugerencias y opiniones!!</p>
                     <p className="footer-line">Derechos de autor reservados</p>
                     <p className="footer-line dim">Desarrollado por equipo Axiom Enterprise</p>
                     <button onClick={() => setTermsOpen(true)} className="footer-terms">Términos y condiciones</button>
@@ -681,7 +687,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       )}
       {/* R15: barra de navegación inferior en móvil */}
       <nav className="mobile-nav no-print" aria-label="Navegación móvil">
-        {[{ key: 'dashboard' as TabKey, label: 'Inicio', icon: 'home' }, { key: 'metrics' as TabKey, label: 'Avance', icon: 'insights' }, ...(isCoordinator ? [{ key: 'coordinacion' as TabKey, label: 'Grupos', icon: 'school' }] : []), { key: 'perfil' as TabKey, label: 'Perfil', icon: 'person' }, { key: 'plans' as TabKey, label: 'Planes', icon: 'credit_card' }].map(item => (
+        {[{ key: 'dashboard' as TabKey, label: 'Inicio', icon: 'home' }, { key: 'metrics' as TabKey, label: 'Avance', icon: 'insights' }, ...(isCoordinator ? [{ key: 'coordinacion' as TabKey, label: 'Grupos', icon: 'school' }] : []), ...(isAdmin ? [{ key: 'admin' as TabKey, label: 'Panel', icon: 'admin_panel_settings' }] : []), { key: 'perfil' as TabKey, label: 'Perfil', icon: 'person' }, { key: 'plans' as TabKey, label: 'Planes', icon: 'credit_card' }].map(item => (
           <button key={item.key} onClick={() => navigate(item.key)} className={tab === item.key ? 'active' : ''} aria-current={tab === item.key ? 'page' : undefined}>
             <MS name={item.icon} className="!text-[20px]" />
             {item.label}
@@ -707,22 +713,75 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   )
 }
 
+const DIALOG_FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function useDialogFocus<T extends HTMLElement>(onClose?: () => void) {
+  const dialogRef = useRef<T | null>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const initialFocus = dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]')
+      ?? dialog.querySelector<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR)
+      ?? dialog
+    initialFocus.focus()
+
+    return () => {
+      if (previousFocus?.isConnected) previousFocus.focus()
+    }
+  }, [])
+
+  function handleKeyDown(event: ReactKeyboardEvent<T>) {
+    const dialog = dialogRef.current
+    if (!dialog) return
+
+    if (event.key === 'Escape' && onClose) {
+      event.preventDefault()
+      onClose()
+      return
+    }
+
+    if (event.key !== 'Tab') return
+
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR))
+      .filter(element => element.getAttribute('aria-hidden') !== 'true')
+    if (!focusable.length) {
+      event.preventDefault()
+      dialog.focus()
+      return
+    }
+
+    const activeIndex = focusable.indexOf(document.activeElement as HTMLElement)
+    let nextIndex: number
+    if (event.shiftKey) nextIndex = activeIndex <= 0 ? focusable.length - 1 : activeIndex - 1
+    else nextIndex = activeIndex < 0 || activeIndex === focusable.length - 1 ? 0 : activeIndex + 1
+    event.preventDefault()
+    focusable[nextIndex].focus()
+  }
+
+  return { dialogRef, handleKeyDown }
+}
+
 // ===================== R16 — TÉRMINOS Y CONDICIONES =====================
 
 function TermsModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="placement-overlay" role="dialog" aria-modal="true" aria-label="Términos y condiciones" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="placement-card">
-        <div className="p-6 lg:p-7">
+  const { dialogRef, handleKeyDown } = useDialogFocus<HTMLDivElement>(onClose)
+
+  return createPortal((
+    <div ref={dialogRef} tabIndex={-1} className="placement-overlay" role="dialog" aria-modal="true" aria-labelledby="terms-dialog-title" onKeyDown={handleKeyDown} onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="placement-card terms-dialog-card">
+        <div className="terms-dialog-content p-6 lg:p-7">
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-[11px] font-extrabold tracking-[0.18em] uppercase text-[#0C7E71]">Documento legal</p>
-              <h2 className="text-2xl font-extrabold mt-0.5">Términos y condiciones</h2>
+              <h2 id="terms-dialog-title" className="text-2xl font-extrabold mt-0.5">Términos y condiciones</h2>
               <p className="text-xs opacity-70 mt-1">Última actualización: octubre 2026 · Versión Alpha</p>
             </div>
-            <button onClick={onClose} className="axiom-iconbtn" aria-label="Cerrar"><MS name="close" className="!text-[20px]" /></button>
+            <button data-dialog-initial-focus onClick={onClose} className="axiom-iconbtn" aria-label="Cerrar"><MS name="close" className="!text-[20px]" /></button>
           </div>
-          <div className="terms-body mt-5 space-y-4 text-[13px] leading-relaxed">
+          <div className="terms-body mt-5 space-y-4 text-[13px] leading-relaxed" tabIndex={0} aria-label="Contenido de términos y condiciones">
             <section>
               <h3>1. Naturaleza del servicio</h3>
               <p>Axiom es una plataforma de aprendizaje de inglés en <b>fase Alpha</b>: se encuentra en desarrollo activo y sus funciones, contenidos y disponibilidad pueden cambiar sin aviso previo. El servicio se ofrece «tal cual», sin garantías de funcionamiento ininterrumpido ni de resultados académicos específicos.</p>
@@ -752,7 +811,7 @@ function TermsModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
-  )
+  ), document.body)
 }
 
 // ===================== R15 — COMPONENTES INMERSIVOS =====================
@@ -899,7 +958,11 @@ function stageLabels(immersion: string | undefined) {
 
 // Tarjeta SRS volteable con auto-calificación (recuperación activa).
 // El reinicio de la cara oculta lo hace el padre vía key={item.id}.
-function SrsFlipCard({ item, onGrade }: { item: { id: string; front: string; back: string }; onGrade: (q: number) => void }) {
+function SrsFlipCard({ item, onGrade, disabled = false }: {
+  item: { id: string; front: string; back: string }
+  onGrade: (q: number) => void
+  disabled?: boolean
+}) {
   const [revealed, setRevealed] = useState(false)
   return (
     <div className="axiom-card p-8 text-center">
@@ -913,9 +976,9 @@ function SrsFlipCard({ item, onGrade }: { item: { id: string; front: string; bac
               <MS name="volume_up" className="!text-[14px]" /> Escuchar
             </button>
             <div className="srs-selfgrade">
-              <button className="srs-grade" onClick={() => onGrade(0)}>No lo sabía</button>
-              <button className="srs-grade" onClick={() => onGrade(0.7)}>Casi</button>
-              <button className="srs-grade" onClick={() => onGrade(1)}>¡Lo sabía!</button>
+              <button className="srs-grade" disabled={disabled} onClick={() => onGrade(0)}>No lo sabía</button>
+              <button className="srs-grade" disabled={disabled} onClick={() => onGrade(0.7)}>Casi</button>
+              <button className="srs-grade" disabled={disabled} onClick={() => onGrade(1)}>¡Lo sabía!</button>
             </div>
           </div>
         ) : (
@@ -931,6 +994,7 @@ function SrsFlipCard({ item, onGrade }: { item: { id: string; front: string; bac
 // R15 — TEST DE COLOCACIÓN: 12 ítems en escalera m1→m10. Fija el theta
 // inicial (mostrado como «Avance») y el nivel MCER de salida.
 function PlacementOverlay({ onDone }: { onDone: () => void }) {
+  const { dialogRef, handleKeyDown } = useDialogFocus<HTMLDivElement>()
   const [items, setItems] = useState<{ q: string; options: string[]; answer: number; module: number }[] | null>(null)
   const [idx, setIdx] = useState(0)
   const [answers, setAnswers] = useState<{ module: number; correct: boolean }[]>([])
@@ -967,8 +1031,8 @@ function PlacementOverlay({ onDone }: { onDone: () => void }) {
     }, 650)
   }
 
-  return (
-    <div className="placement-overlay" role="dialog" aria-label="Test de colocación">
+  return createPortal((
+    <div ref={dialogRef} tabIndex={-1} className="placement-overlay" role="dialog" aria-modal="true" aria-label="Test de colocación" onKeyDown={handleKeyDown}>
       <div className="placement-card p-7">
         {error && (
           <div className="text-center py-8">
@@ -1018,7 +1082,7 @@ function PlacementOverlay({ onDone }: { onDone: () => void }) {
         )}
       </div>
     </div>
-  )
+  ), document.body)
 }
 
 // R15 — REPASO DEL DÍA: cola SRS con auto-calificación (SM-2-lite)
@@ -1028,6 +1092,7 @@ function RepasoRunner({ onClose }: { onClose: () => void }) {
   const [results, setResults] = useState<{ ok: number; total: number }>({ ok: 0, total: 0 })
   const [done, setDone] = useState(false)
   const [remaining, setRemaining] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     fetch('/api/srs?limit=10').then(r => r.json()).then(d => {
@@ -1036,13 +1101,27 @@ function RepasoRunner({ onClose }: { onClose: () => void }) {
     }).catch(() => setItems([]))
   }, [])
 
-  const grade = (q: number) => {
-    if (!items) return
+  const grade = async (q: number) => {
+    if (!items || saving) return
     const current = items[idx]
-    setResults(r => ({ ok: r.ok + (q >= 0.6 ? 1 : 0), total: r.total + 1 }))
-    fetch('/api/srs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviews: [{ id: current.id, q }] }) }).catch(() => {})
-    if (idx + 1 >= items.length) setDone(true)
-    else setIdx(i => i + 1)
+    setSaving(true)
+    try {
+      const response = await fetch('/api/srs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviews: [{ id: current.id, q }] }),
+      })
+      const result = await response.json()
+      if (!response.ok || !result?.ok) throw new Error('Review save failed')
+
+      setResults(r => ({ ok: r.ok + (q >= 0.6 ? 1 : 0), total: r.total + 1 }))
+      if (idx + 1 >= items.length) setDone(true)
+      else setIdx(i => i + 1)
+    } catch {
+      toast.error('No se pudo guardar la respuesta; inténtalo de nuevo')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -1078,7 +1157,7 @@ function RepasoRunner({ onClose }: { onClose: () => void }) {
             <div className="axiom-progress flex-1"><div style={{ width: `${(idx / items.length) * 100}%` }} /></div>
             <span className="text-[10px] font-extrabold tracking-[0.14em] uppercase text-[var(--color-muted-navy)]">{idx + 1} / {items.length}</span>
           </div>
-          <SrsFlipCard key={items[idx].id} item={items[idx]} onGrade={grade} />
+          <SrsFlipCard key={items[idx].id} item={items[idx]} onGrade={grade} disabled={saving} />
         </div>
       )}
     </div>
@@ -1625,6 +1704,7 @@ function CertificateOverlay({ user, mod, onClose }: {
   mod: NonNullable<ReturnType<typeof getModule>>
   onClose: () => void
 }) {
+  const { dialogRef, handleKeyDown } = useDialogFocus<HTMLDivElement>(onClose)
   const dateStr = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })
   const folio = `AX-${mod.code.toUpperCase()}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`
   // R23: mientras la constancia está abierta, la impresión pertenece a la constancia
@@ -1632,15 +1712,15 @@ function CertificateOverlay({ user, mod, onClose }: {
     document.body.setAttribute('data-cert-open', '1')
     return () => { document.body.removeAttribute('data-cert-open') }
   }, [])
-  return (
-    <div className="cert-overlay" role="dialog" aria-modal="true" aria-label="Constancia de módulo completado" onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+  return createPortal((
+    <div ref={dialogRef} tabIndex={-1} className="cert-overlay" role="dialog" aria-modal="true" aria-labelledby="certificate-dialog-title" onKeyDown={handleKeyDown} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="cert-sheet">
         <div className="cert-frame">
           <div className="cert-head">
             <div className="cert-brand"><span className="cert-mark">A</span> Axiom Inglés · Axiom Enterprise</div>
             <div className="cert-folio">Folio {folio}</div>
           </div>
-          <h2 className="cert-title">Constancia de módulo aprobado</h2>
+          <h2 id="certificate-dialog-title" className="cert-title">Constancia de módulo aprobado</h2>
           <p className="cert-sub">La constancia se otorga a</p>
           <p className="cert-name">{user.name || user.email.split('@')[0]}</p>
           <p className="cert-body">
@@ -1660,7 +1740,7 @@ function CertificateOverlay({ user, mod, onClose }: {
         </div>
       </div>
       <div className="cert-actions">
-        <button onClick={() => printDocument('landscape')} className="module-cta !w-auto px-6 inline-flex">
+        <button data-dialog-initial-focus onClick={() => printDocument('landscape')} className="module-cta !w-auto px-6 inline-flex">
           <MS name="print" className="!text-[17px]" /> Imprimir / Guardar PDF
         </button>
         <button onClick={onClose} className="module-cta !w-auto px-6 inline-flex" style={{ background: '#8A8273', boxShadow: '0 3px 0 #6B6455' }}>
@@ -1668,7 +1748,7 @@ function CertificateOverlay({ user, mod, onClose }: {
         </button>
       </div>
     </div>
-  )
+  ), document.body)
 }
 
 function PathScene({ variant, overworldNodes, moduleInfo, allModulesStatus, doneCount = 0, totalCount = 0, isCurrentCompleted = false, focusId, onBack, onOpenCert, onNodeSelect, onSelectModule, hud }: {
@@ -2831,6 +2911,7 @@ function EvalBubble({ message }: { message: Message }) {
 }
 
 function OnboardingTour({ onClose, onNavigate }: { onClose: () => void; onNavigate: (t: TabKey) => void }) {
+  const { dialogRef, handleKeyDown } = useDialogFocus<HTMLDivElement>(onClose)
   const [step, setStep] = useState(0)
 
   const STEPS = [
@@ -2903,8 +2984,8 @@ function OnboardingTour({ onClose, onNavigate }: { onClose: () => void; onNaviga
   }
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-carbon/60 backdrop-blur-sm p-4">
-      <div className="relative bg-papel rounded-3xl shadow-2xl max-w-md w-full overflow-hidden onboarding-card">
+    <div className="fixed inset-0 z-[400] flex items-center justify-center overflow-y-auto bg-carbon/60 backdrop-blur-sm p-4">
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="onboarding-dialog-title" onKeyDown={handleKeyDown} className="relative max-h-[calc(100dvh-2rem)] overflow-y-auto bg-papel rounded-3xl shadow-2xl max-w-md w-full onboarding-card">
         {/* Decorative top bar */}
         <div className="h-1.5 bg-gradient-to-r from-coral via-mostaza to-salvia" />
 
@@ -2943,7 +3024,7 @@ function OnboardingTour({ onClose, onNavigate }: { onClose: () => void; onNaviga
             ))}
           </div>
 
-          <h3 className="text-2xl font-bold text-carbon mb-2 tracking-tight">{current.title}</h3>
+          <h3 id="onboarding-dialog-title" className="text-2xl font-bold text-carbon mb-2 tracking-tight">{current.title}</h3>
           <p className="text-sm text-grafito leading-relaxed mb-6">{current.description}</p>
 
           {/* CTA Button */}
@@ -3566,7 +3647,7 @@ function buildReportConclusion(report: AdminReport): string {
 
 function UserCard({ u, onOpen }: { u: AdminUserRow; onOpen: (id: string) => void }) {
   return (
-    <div className="bg-white rounded-2xl border border-[var(--color-border-soft)] p-4 flex flex-col gap-3">
+    <div className="min-w-0 bg-white rounded-2xl border border-[var(--color-border-soft)] p-4 flex flex-col gap-3">
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-[10px] flex-shrink-0 flex items-center justify-center text-sm font-bold" style={{ background: 'linear-gradient(135deg, #14A085, #0C7E71)', color: '#FFF' }}>
           {(u.name || u.email)[0].toUpperCase()}
@@ -3577,7 +3658,7 @@ function UserCard({ u, onOpen }: { u: AdminUserRow; onOpen: (id: string) => void
         </div>
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {u.roles.map(r => <span key={r} className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${r === 'ADMIN' ? 'bg-[#D7F1EA] text-[#0C7E71]' : 'bg-[#E8EFE3] text-[#4E6B4D]'}`}>{r}</span>)}
+        {u.roles.map(r => <span key={r} className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${r === 'ADMIN' ? 'bg-[#D7F1EA] text-[#0A6B60]' : 'bg-[#E8EFE3] text-[#4E6B4D]'}`}>{r}</span>)}
         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--color-crema)] text-grafito">Nivel {u.cefrCurrent}</span>
       </div>
       <div className="grid grid-cols-2 gap-2 text-center">
@@ -3590,9 +3671,9 @@ function UserCard({ u, onOpen }: { u: AdminUserRow; onOpen: (id: string) => void
           <div className="text-[10px] text-[var(--color-muted-navy)]">palabras</div>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[10px] text-[var(--color-muted-navy)]">Último acceso: {fmtDate(u.lastLoginAt)}</span>
-        <button onClick={() => onOpen(u.id)} className="text-xs font-bold text-white px-3 py-1.5 rounded-lg flex items-center gap-1 flex-shrink-0" style={{ background: '#14A085' }}>
+        <button onClick={() => onOpen(u.id)} className="text-xs font-bold text-white px-3 py-1.5 rounded-lg flex items-center gap-1 flex-shrink-0" style={{ background: '#0C7E71' }}>
           <MS name="query_stats" className="!text-[14px]" /> Ver estadísticas
         </button>
       </div>
@@ -4026,17 +4107,17 @@ function AdminTab({ user }: { user: User }) {
       {system && (
         <div className="no-print grid grid-cols-3 gap-3">
           <div className="bg-white rounded-2xl border border-[var(--color-border-soft)] p-4 text-center">
-            <MS name="group" className="!text-[24px] text-[#14A085] mb-1" />
+            <MS name="group" className="!text-[24px] text-[#0A6B60] mb-1" />
             <div className="text-2xl font-bold text-[#2D2A26]">{system.totalUsers}</div>
             <div className="text-xs text-[var(--color-muted-navy)]">Usuarios registrados</div>
           </div>
           <div className="bg-white rounded-2xl border border-[var(--color-border-soft)] p-4 text-center">
-            <MS name="forum" className="!text-[24px] text-[#E9A23B] mb-1" />
+            <MS name="forum" className="!text-[24px] text-[#8A5A00] mb-1" />
             <div className="text-2xl font-bold text-[#2D2A26]">{system.sessionsWindow}</div>
             <div className="text-xs text-[var(--color-muted-navy)]">Sesiones · 30 días</div>
           </div>
           <div className="bg-white rounded-2xl border border-[var(--color-border-soft)] p-4 text-center">
-            <MS name="bug_report" className="!text-[24px] text-[#6B8E6A] mb-1" />
+            <MS name="bug_report" className="!text-[24px] text-[#4E6B4D] mb-1" />
             <div className="text-2xl font-bold text-[#2D2A26]">{system.errorsWindow}</div>
             <div className="text-xs text-[var(--color-muted-navy)]">Errores · 30 días</div>
           </div>
@@ -4056,7 +4137,7 @@ function AdminTab({ user }: { user: User }) {
       {results ? (
         <div>
           <h3 className="text-lg font-bold text-[#2D2A26] mb-3 flex items-center gap-2">
-            <MS name="manage_search" className="!text-[20px] text-[#14A085]" /> Resultados {results.length > 0 && `(${results.length})`}
+            <MS name="manage_search" className="!text-[20px] text-[#0A6B60]" /> Resultados {results.length > 0 && `(${results.length})`}
           </h3>
           {results.length > 0 ? (
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -4071,7 +4152,7 @@ function AdminTab({ user }: { user: User }) {
       ) : (
         <div>
           <h3 className="text-lg font-bold text-[#2D2A26] mb-3 flex items-center gap-2">
-            <MS name="history" className="!text-[20px] text-[#14A085]" /> Registros recientes
+            <MS name="history" className="!text-[20px] text-[#0A6B60]" /> Registros recientes
           </h3>
           {recent.length > 0 ? (
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -4464,7 +4545,7 @@ function AuditSection() {
         <button onClick={() => load()} className="r31-emails-apply">Aplicar</button>
         {/* R35-b — exportación CSV de la auditoría reciente (con el filtro vigente) */}
         <button onClick={exportCsv} disabled={exporting} className="r32-csv-btn" aria-label="Exportar auditoría reciente como CSV">
-          <MS name="download" className="!text-[15px]" /> {exporting ? 'Exportando…' : 'CSV'}
+          <Download className="w-[15px] h-[15px]" aria-hidden="true" /> {exporting ? 'Exportando…' : 'CSV'}
         </button>
       </div>
       {entries === null ? (
@@ -4682,12 +4763,12 @@ function BillingMetricsSection() {
           </h3>
           <p className="text-xs text-[var(--color-muted-navy)] mb-3">Resumen del ciclo automático: suscripciones vigentes, cobros de los últimos 30 días y reintentos de pago pendiente (dunning).</p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={runCycleNow} disabled={running} className="r32-cycle-btn" aria-label="Ejecutar ciclo de renovación ahora">
-            <MS name={running ? 'hourglass_top' : 'play_arrow'} className="!text-[16px]" /> {running ? 'Ejecutando…' : 'Ejecutar ciclo ahora'}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button onClick={runCycleNow} disabled={running} className="r32-cycle-btn">
+            {running ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />} {running ? 'Ejecutando…' : 'Ejecutar ciclo ahora'}
           </button>
           <button onClick={runReconcile} disabled={reconciling} className="r33-reconcile-btn" aria-label="Conciliar pagos de Mercado Pago con los registros internos">
-            <MS name={reconciling ? 'hourglass_top' : 'fact_check'} className="!text-[16px]" /> {reconciling ? 'Conciliando…' : 'Conciliar pagos MP'}
+            {reconciling ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <ClipboardCheck className="w-4 h-4" aria-hidden="true" />} {reconciling ? 'Conciliando…' : 'Conciliar pagos de Mercado Pago'}
           </button>
           <button onClick={exportCsv} disabled={exporting} className="r32-csv-btn">
             <MS name="download" className="!text-[15px]" /> {exporting ? 'Exportando…' : 'CSV'}

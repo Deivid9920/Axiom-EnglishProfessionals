@@ -89,7 +89,7 @@ export default function LicensesSection({ hasInstitution, onNeedsReload }: Props
     return (
       <div className="axiom-card p-5">
         <h3 className="font-bold text-[#2D2A26] text-sm flex items-center gap-2">
-          <MS name="confirmation_number" className="!text-[18px] text-[#14A085]" /> Licencias y plazas
+          <MS name="confirmation_number" className="!text-[18px] text-[#0A6B60]" /> Licencias y plazas
         </h3>
         <p className="text-[11px] text-[var(--color-muted-navy)] mt-2">
           Tu cuenta no está vinculada a una institución verificada. Las licencias
@@ -131,7 +131,7 @@ export default function LicensesSection({ hasInstitution, onNeedsReload }: Props
     <div className="axiom-card p-5 space-y-5">
       <div>
         <h3 className="font-bold text-[#2D2A26] text-sm flex items-center gap-2">
-          <MS name="confirmation_number" className="!text-[18px] text-[#14A085]" /> Licencias y plazas
+          <MS name="confirmation_number" className="!text-[18px] text-[#0A6B60]" /> Licencias y plazas
         </h3>
         <p className="text-[11px] text-[var(--color-muted-navy)] mt-0.5">
           Una licencia es una plaza de acceso institucional. Cambiar de grupo no
@@ -176,7 +176,7 @@ export default function LicensesSection({ hasInstitution, onNeedsReload }: Props
                   <button
                     onClick={() => resolve(r.id, 'approve')}
                     disabled={busyId === r.id || (seats?.available ?? 0) <= 0}
-                    className="r25-add-btn !py-1 !px-2.5 !text-[11px]"
+                    className="r25-add-btn !w-auto !py-1 !px-2.5 !text-[11px]"
                     title={(seats?.available ?? 0) <= 0 ? 'Sin plazas disponibles' : 'Asignar licencia'}
                   >
                     {busyId === r.id ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Aprobar'}

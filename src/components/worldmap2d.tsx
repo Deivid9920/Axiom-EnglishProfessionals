@@ -1038,7 +1038,7 @@ export function WorldMap2D({
       <div className="absolute top-4 left-4 z-10 flex flex-col gap-1.5">
         <div className="flex items-center gap-3 rounded-2xl border-2 border-[#2D2A26] bg-[#FAF3E7]/95 px-4 py-2 shadow-[0_3px_0_#2D2A26]">
           <div>
-            <p className="text-[9.5px] font-black uppercase tracking-[0.16em] text-[#E76F51]">
+            <p className="text-[9.5px] font-black uppercase tracking-[0.16em] text-[#A33F2A]">
               Tu ruta México → York
             </p>
             <p className="text-sm font-black text-[#2D2A26]">
@@ -1047,7 +1047,7 @@ export function WorldMap2D({
           </div>
           <div className="h-7 w-[1.5px] bg-[#2D2A26]/15" />
           <div>
-            <p className="text-[9.5px] font-black uppercase tracking-[0.14em] text-[#6B8E6A]">
+            <p className="text-[9.5px] font-black uppercase tracking-[0.14em] text-[#4E6B4D]">
               Meta de hoy
             </p>
             <p className="text-xs font-extrabold text-[#2D2A26]">
@@ -1080,7 +1080,7 @@ export function WorldMap2D({
           <button
             type="button"
             onClick={() => onOpenModule(currentCard.code)}
-            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#2D2A26] bg-[#E9B83E] hover:bg-[#E76F51] hover:text-white px-4 py-1.5 text-xs font-black text-[#2D2A26] shadow-[0_3px_0_#2D2A26] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#2D2A26] bg-[#E9B83E] hover:bg-[#E76F51] hover:text-white px-4 py-1.5 text-xs font-black text-[#2D2A26] shadow-[0_3px_0_#2D2A26] transition-colors cursor-pointer dark:bg-[#735315] dark:hover:bg-[#6B3025]"
           >
             <MS name="explore" className="!text-[16px]" />
             <span>Ir a Isla {ROMAN[currentCard.index - 1]} ({currentCard.level})</span>
@@ -1097,7 +1097,7 @@ export function WorldMap2D({
               : 'border-[#4A4A4A] bg-[#EAEAEA]/96 text-[#333] grayscale'
               }`}
           >
-            <p className="text-[10px] font-black uppercase tracking-[0.15em] text-[#E76F51]">
+            <p className="text-[10px] font-black uppercase tracking-[0.15em] text-[#A33F2A]">
               {hovered.mod.index}. {hovered.stopName} · {hovered.mod.level}
             </p>
             <p className="text-sm font-black mt-0.5">{hovered.mod.title}</p>
@@ -1127,12 +1127,12 @@ export function WorldMap2D({
               onDoubleClick={() => (unlocked ? onOpenModule(mod.code) : setPreviewMod(mod))}
               title="Clic para girar el planeta a esta parada · Doble clic para abrir"
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold border transition-all cursor-pointer ${isCur
-                ? 'border-[#2D2A26] bg-[#E9B83E] text-[#2D2A26] shadow-[0_2px_0_#2D2A26]'
+                ? 'border-[#2D2A26] bg-[#E9B83E] text-[#2D2A26] shadow-[0_2px_0_#2D2A26] dark:bg-[#735315]'
                 : done
                   ? 'border-[#6B8E6A] bg-[#6B8E6A]/15 text-[#2D2A26] hover:bg-[#6B8E6A]/25'
                   : unlocked
                     ? 'border-[#2D2A26]/25 bg-white text-[#2D2A26] hover:border-[#E76F51]'
-                    : 'border-[#2D2A26]/12 bg-[#EAE4D9]/70 text-[#7A746C] hover:bg-[#E0D9CC]'
+                    : 'border-[#2D2A26]/12 bg-[#EAE4D9]/70 text-[#5D5751] hover:bg-[#E0D9CC]'
                 }`}
             >
               <span
