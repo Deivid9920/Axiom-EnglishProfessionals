@@ -107,9 +107,39 @@ política y el detalle se mantienen en
 - **Bases con historial PostgreSQL ya registrado y checksum `NULL` requieren
   baseline explícito.** Revisar la correspondencia de migraciones antes de usar
   `--baseline`; esa opción lista el historial y no ejecuta SQL de migraciones.
-- **`splitSentencias()` es un parser sencillo.** No admite SQL complejo, por
-  ejemplo funciones o bloques dollar-quoted; revisar las migraciones antes de
-  añadir tales construcciones o sustituir el parser.
+- **Pendiente 10 (parser): cerrado con guarda activa.** `splitSentencias()` no se
+  modificó; en su lugar, `pg-migrate-core.ts` valida cada migración contra
+  construcciones no soportadas antes de aplicarla. Función de guarda:
+  `detectarConstruccionesNoSoportadas()` en `scripts/pg-migrate-core.ts`, línea
+  55. Se invoca desde `leerMigraciones()` antes de `splitSentencias()`; si
+  detecta `DO $$`, `$$`, `CREATE FUNCTION`, `CREATE PROCEDURE`, `BEGIN` en
+  contexto PL/pgSQL o `/*`, lanza un error que impide la ejecución de la
+  migración sin escribir en el historial.
+- **`releaseInstitutionMembership()`:** sin llamadores de producción en `src`,
+  `tests`, `scripts` ni `prisma`. Solo existe la definición en
+  `src/lib/memberships.ts` y está cubierta por pruebas unitarias en
+  `tests/unit/estabilizacion-integridad-y-transacciones.test.ts`,
+  `tests/unit/memberships-fases-5-7.test.ts` y
+  `tests/integration/memberships-postgres.test.ts`. Función preparada para uso
+  futuro, sin integración de producción en este PR.
+- **`freezeProForInstitution()` y auditoría delegada:** la auditoría
+  (`membership.institutional_activated`) se emite solo cuando la función es
+  dueña de la transacción (sin `opts.cliente`). Cuando el llamador pasa un
+  cliente transaccional, la auditoría se delega al llamador. Contrato explícito:
+  el llamador transaccional emite la auditoría. `approveEnrollmentRequest` emite
+  `enrollment.approved` con `proFrozen: true` tras el commit.
+- **`approveEnrollmentRequest` y errores de infraestructura:** intencional.
+  Distingue errores de dominio (devuelve `{ok:false}`) de errores de
+  infraestructura (re-lanza con `throw e`). Documentado como contrato en el
+  código.
+- **Las operaciones outbox `fallida` no se reencolan automáticamente.** No
+  bloquean las operaciones posteriores; se debe revisar manualmente el estado
+  actual en Mercado Pago antes de reparar. `listarOperacionesRemotasPendientes`
+  disponible para reconciliación externa.
+- **`docker-compose.yml` con SQLite:** `DATABASE_URL: file:/data/custom.db`.
+  Producción requiere PostgreSQL. La mitigación de contención
+  (`socket_timeout`, `connection_limit=1`) solo está validada en CI con
+  PostgreSQL.
 - Los identificadores de conciliación se conservan en logs por los motivos de
   la sección 4; no son credenciales y deben mantenerse bajo controles de acceso
   y retención apropiados.
