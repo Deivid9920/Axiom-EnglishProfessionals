@@ -115,13 +115,11 @@ política y el detalle se mantienen en
   detecta `DO $$`, `$$`, `CREATE FUNCTION`, `CREATE PROCEDURE`, `BEGIN` en
   contexto PL/pgSQL o `/*`, lanza un error que impide la ejecución de la
   migración sin escribir en el historial.
-- **`releaseInstitutionMembership()`:** sin llamadores de producción en `src`,
-  `tests`, `scripts` ni `prisma`. Solo existe la definición en
-  `src/lib/memberships.ts` y está cubierta por pruebas unitarias en
-  `tests/unit/estabilizacion-integridad-y-transacciones.test.ts`,
-  `tests/unit/memberships-fases-5-7.test.ts` y
-  `tests/integration/memberships-postgres.test.ts`. Función preparada para uso
-  futuro, sin integración de producción en este PR.
+- **`releaseInstitutionMembership()` (Caso A):** definición en
+  `src/lib/memberships.ts:495`. 18 llamadas exclusivamente en pruebas, en 5
+  archivos: `tests/integration/memberships-postgres.test.ts` (6 llamadas),
+  `tests/unit/estabilizacion-fases-3-5.test.ts` (3), `tests/unit/estabilizacion-integridad-y-transacciones.test.ts` (6),
+  `tests/unit/memberships-fases-5-7.test.ts` (12) y `tests/unit/estabilizacion-fases-3-5.test.ts` (recuento incluido arriba). Sin llamadores en `src`, `scripts` ni `prisma`. Función preparada para uso futuro, sin integración de producción en este PR.
 - **`freezeProForInstitution()` y auditoría delegada:** la auditoría
   (`membership.institutional_activated`) se emite solo cuando la función es
   dueña de la transacción (sin `opts.cliente`). Cuando el llamador pasa un
