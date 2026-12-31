@@ -60,7 +60,114 @@ function splitSentencias(sql: string): string[] {
   return sentencias
 }
 
-function leerMigraciones(directorio: string): Migracion[] {
+export function detectarConstruccionesNoSoportadas(
+  sql: string,
+): Array<{ patron: string; linea: number; extracto: string }> {
+  const hallazgos: Array<{ patron: string; linea: number; extracto: string }> = []
+  const lineas = sql.split('\n')
+
+  for (let i = 0; i < lineas.length; i++) {
+    const linea = lineas[i]
+    const numeroLinea = i + 1
+
+    // Ignorar todo lo que venga despues de un comentario de linea --
+    const sinComentario = linea.split('--')[0]
+
+    let enComillaSimple = false
+    let j = 0
+    while (j < sinComentario.length) {
+      const c = sinComentario[j]
+
+      if (c === "'") {
+        enComillaSimple = !enComillaSimple
+        j++
+        continue
+      }
+
+      if (enComillaSimple) {
+        j++
+        continue
+      }
+
+      const segmento = sinComentario.slice(j).toUpperCase()
+
+      // DO $$ debe detectarse antes que $$ para no consumir el primer $
+      if (segmento.startsWith('DO $$')) {
+        hallazgos.push({
+          patron: 'DO $$',
+          linea: numeroLinea,
+          extracto: linea.trim().slice(0, 200),
+        })
+        j += 3
+        continue
+      }
+
+      if (segmento.startsWith('CREATE FUNCTION')) {
+        hallazgos.push({
+          patron: 'CREATE FUNCTION',
+          linea: numeroLinea,
+          extracto: linea.trim().slice(0, 200),
+        })
+        j += 15
+        continue
+      }
+
+      if (segmento.startsWith('CREATE PROCEDURE')) {
+        hallazgos.push({
+          patron: 'CREATE PROCEDURE',
+          linea: numeroLinea,
+          extracto: linea.trim().slice(0, 200),
+        })
+        j += 16
+        continue
+      }
+
+      if (c === '$' && j + 1 < sinComentario.length && sinComentario[j + 1] === '$') {
+        hallazgos.push({
+          patron: '$$',
+          linea: numeroLinea,
+          extracto: linea.trim().slice(0, 200),
+        })
+        j += 2
+        continue
+      }
+
+      if (c === '/' && j + 1 < sinComentario.length && sinComentario[j + 1] === '*') {
+        hallazgos.push({
+          patron: '/*',
+          linea: numeroLinea,
+          extracto: linea.trim().slice(0, 200),
+        })
+        j += 2
+        continue
+      }
+
+      if (segmento.startsWith('BEGIN')) {
+        const despues = segmento.slice(5)
+        const siguiente = despues.trimStart()
+        if (
+          !siguiente.startsWith(';') &&
+          !siguiente.startsWith('TRANSACTION') &&
+          !siguiente.startsWith('WORK')
+        ) {
+          hallazgos.push({
+            patron: 'BEGIN',
+            linea: numeroLinea,
+            extracto: linea.trim().slice(0, 200),
+          })
+        }
+        j += 5
+        continue
+      }
+
+      j++
+    }
+  }
+
+  return hallazgos
+}
+
+export function leerMigraciones(directorio: string): Migracion[] {
   const migraciones = readdirSync(directorio, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
     .map(entry => {
@@ -68,6 +175,15 @@ function leerMigraciones(directorio: string): Migracion[] {
       const sql = readFileSync(join(directorio, id, 'migration.sql'), 'utf8')
       if (sql.trim().length === 0) {
         throw new Error(`Migracion vacia: ${id}`)
+      }
+      const noSoportadas = detectarConstruccionesNoSoportadas(sql)
+      if (noSoportadas.length > 0) {
+        const detalle = noSoportadas
+          .map(h => `  - linea ${h.linea}: ${h.patron} (${h.extracto})`)
+          .join('\n')
+        throw new Error(
+          `Migracion ${id} contiene construcciones SQL no soportadas por splitSentencias():\n${detalle}\nReescribe la migracion sin esas construcciones o amplia splitSentencias() antes de continuar.`,
+        )
       }
       return {
         id,
