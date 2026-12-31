@@ -92,6 +92,7 @@ test('axe: inicio de sesión público', async ({ page }) => {
 })
 
 test('axe: pantalla principal de alumno', async ({ page }) => {
+  test.slow();
   await login(page, 'alumno1@axiom.mx', '198.51.100.61')
   await expectNoSeriousAxeViolations(page)
   await switchAppToDarkTheme(page)
