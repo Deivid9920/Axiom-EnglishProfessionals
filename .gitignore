@@ -81,6 +81,9 @@ coverage/
 # Directorio temporal del entorno local
 %TEMP%/
 
+# Directorio temporal generado por bun install / esbuild
+tmp/
+
 # Reportes y bitácoras locales de auditoría (no parte del baseline)
 /FINAL_REPORT*.md
 worklog.md
